@@ -17,10 +17,11 @@ export async function getAvailableAssignments(city?: string) {
     .from('assignments')
     .select(`
       *,
-      donations(food_name, quantity, unit, pickup_address, pickup_deadline),
+      donations(food_name, quantity, unit, pickup_address, pickup_deadline, city),
       matches(allocated_quantity, ngo_id, ngo_profiles(organization_name, address))
     `)
     .eq('pickup_status', 'pending')
+    .is('volunteer_id', null)
 
   if (city) {
     query = query.eq('donations.city', city)
@@ -47,9 +48,18 @@ export async function getVolunteerAssignments(volunteerId: string): Promise<Assi
 }
 
 export async function acceptAssignment(assignmentId: string, userId: string) {
+  const { data: volunteer, error: volError } = await supabase
+    .from('volunteer_profiles')
+    .select('id')
+    .eq('user_id', userId)
+    .single()
+
+  if (volError || !volunteer) throw new Error('Volunteer profile not found')
+
   const { error } = await supabase
     .from('assignments')
     .update({
+      volunteer_id: volunteer.id,
       pickup_status: 'accepted',
       accepted_at: new Date().toISOString(),
     })
@@ -75,29 +85,54 @@ export async function acceptAssignment(assignmentId: string, userId: string) {
   }
 
   // Update volunteer availability
-  const { data: volunteer } = await supabase
+  await supabase
     .from('volunteer_profiles')
-    .select('id')
-    .eq('user_id', userId)
-    .single()
-
-  if (volunteer) {
-    await supabase
-      .from('volunteer_profiles')
-      .update({ availability_status: 'assigned' })
-      .eq('id', volunteer.id)
-  }
+    .update({ availability_status: 'assigned' })
+    .eq('id', volunteer.id)
 
   // Generate confirmation code
   const code = Math.random().toString(36).substring(2, 8).toUpperCase()
   const codeHash = await hashCode(code)
 
-  await supabase.from('delivery_confirmations').insert({
+  await supabase.from('delivery_confirmations').upsert({
     assignment_id: assignmentId,
     confirmation_code_hash: codeHash,
-  })
+  }, { onConflict: 'assignment_id' })
 
   return { code }
+}
+
+export async function updateVolunteerAvailability(
+  volunteerId: string,
+  status: 'available' | 'unavailable'
+) {
+  const { error } = await supabase
+    .from('volunteer_profiles')
+    .update({ availability_status: status })
+    .eq('id', volunteerId)
+
+  if (error) throw error
+}
+
+export async function submitSafetyCheck(
+  donationId: string,
+  userId: string,
+  checks: {
+    preparation_time_confirmed: boolean
+    storage_confirmed: boolean
+    packaging_confirmed: boolean
+    contamination_check_passed: boolean
+    notes?: string
+  }
+) {
+  const { error } = await supabase.from('safety_checks').insert({
+    donation_id: donationId,
+    checked_by: userId,
+    ...checks,
+    review_status: 'pending',
+  })
+
+  if (error) throw error
 }
 
 export async function rejectAssignment(assignmentId: string, reason: string, userId: string) {

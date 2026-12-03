@@ -1,14 +1,15 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
+import { useAuth } from '@/hooks/useAuth'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { StatusBadge } from '@/components/common/StatusBadge'
 import { Button } from '@/components/common/Button'
 import { LoadingState } from '@/components/common/LoadingState'
 import { Modal } from '@/components/common/Modal'
-import { Home, Plus, Package, TrendingUp, ArrowLeft, Users, AlertTriangle } from 'lucide-react'
-import { getDonationById, getDonationMatches, getDonationEvents } from '@/services/donation.service'
+import { Home, Plus, Package, TrendingUp, ArrowLeft, Users, AlertTriangle, XCircle } from 'lucide-react'
+import { getDonationById, getDonationMatches, getDonationEvents, updateDonationStatus, canTransition } from '@/services/donation.service'
 import { getNgoRecommendations, createMatch } from '@/services/matching.service'
-import { Donation } from '@/types/database.types'
+import { Donation, DonationStatus } from '@/types/database.types'
 import { formatDateTime } from '@/lib/utils'
 
 const NAV_ITEMS = [
@@ -20,6 +21,7 @@ const NAV_ITEMS = [
 
 export function DonationDetail() {
   const { id } = useParams<{ id: string }>()
+  const { profile } = useAuth()
   const navigate = useNavigate()
   const [donation, setDonation] = useState<Donation | null>(null)
   const [matches, setMatches] = useState<any[]>([])
@@ -27,9 +29,12 @@ export function DonationDetail() {
   const [events, setEvents] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [showMatchModal, setShowMatchModal] = useState(false)
+  const [showCancelModal, setShowCancelModal] = useState(false)
   const [selectedRec, setSelectedRec] = useState<any>(null)
   const [matchQty, setMatchQty] = useState(0)
   const [matchLoading, setMatchLoading] = useState(false)
+  const [cancelLoading, setCancelLoading] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [allocation, setAllocation] = useState({ total: 0, allocated: 0, remaining: 0 })
 
   useEffect(() => { if (id) loadData(id) }, [id])
@@ -61,14 +66,30 @@ export function DonationDetail() {
   const handleOffer = async () => {
     if (!donation || !selectedRec || matchQty <= 0) return
     setMatchLoading(true)
+    setActionError(null)
     try {
       await createMatch(donation.id, selectedRec.ngo.id, matchQty, selectedRec.score, selectedRec.reasons)
       setShowMatchModal(false)
-      loadData(donation.id)
+      await loadData(donation.id)
     } catch (err: any) {
-      alert(err.message)
+      setActionError(err.message || 'Failed to send offer')
     } finally {
       setMatchLoading(false)
+    }
+  }
+
+  const handleCancelDonation = async () => {
+    if (!donation) return
+    setCancelLoading(true)
+    setActionError(null)
+    try {
+      await updateDonationStatus(donation.id, 'cancelled', profile?.id)
+      setShowCancelModal(false)
+      await loadData(donation.id)
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to cancel donation')
+    } finally {
+      setCancelLoading(false)
     }
   }
 
@@ -88,13 +109,25 @@ export function DonationDetail() {
             <ArrowLeft className="w-5 h-5" />
           </button>
           <div className="flex-1">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-2xl font-heading font-bold text-darktext">{donation.food_name}</h1>
               <StatusBadge status={donation.status} />
             </div>
             <p className="text-gray-500 text-sm mt-1">{donation.pickup_address}</p>
           </div>
+          {canTransition(donation.status as DonationStatus, 'cancelled') && (
+            <Button variant="danger" size="sm" onClick={() => setShowCancelModal(true)}>
+              <XCircle className="w-4 h-4" />
+              Cancel Donation
+            </Button>
+          )}
         </div>
+
+        {actionError && (
+          <div className="p-4 bg-coral/10 border border-coral/20 rounded-lg text-sm text-coral">
+            {actionError}
+          </div>
+        )}
 
         {/* Urgency warning */}
         {isActive && hoursLeft < 6 && hoursLeft > 0 && (
@@ -136,12 +169,18 @@ export function DonationDetail() {
               </div>
               <p className="text-xs text-gray-400 mt-2">{pct}% allocated</p>
 
-              {/* Accepted matches */}
-              {matches.filter(m => ['accepted', 'collected', 'delivered'].includes(m.status)).length > 0 && (
+              {/* All matches */}
+              {matches.length > 0 && (
                 <div className="mt-4 space-y-2">
-                  {matches.filter(m => ['accepted', 'collected', 'delivered'].includes(m.status)).map((m: any) => (
+                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">NGO Matches & Offers</p>
+                  {matches.map((m: any) => (
                     <div key={m.id} className="flex justify-between items-center p-3 bg-mint/30 rounded-lg text-sm">
-                      <span className="font-medium">{m.ngo_profiles?.organization_name}</span>
+                      <div>
+                        <span className="font-medium">{m.ngo_profiles?.organization_name}</span>
+                        {m.rejection_reason && (
+                          <p className="text-xs text-coral mt-0.5">Reason: {m.rejection_reason}</p>
+                        )}
+                      </div>
                       <div className="flex items-center gap-2">
                         <span>{m.allocated_quantity} {donation.unit}</span>
                         <StatusBadge status={m.status} />
@@ -226,6 +265,21 @@ export function DonationDetail() {
           </div>
         </div>
       </div>
+
+      {/* Cancel Donation Modal */}
+      <Modal isOpen={showCancelModal} onClose={() => setShowCancelModal(false)} title="Cancel Donation">
+        <div className="space-y-4">
+          <p className="text-sm text-gray-600">
+            Are you sure you want to cancel <strong>{donation.food_name}</strong>? This action cannot be undone.
+          </p>
+          <div className="flex gap-3">
+            <Button variant="outline" className="flex-1" onClick={() => setShowCancelModal(false)}>Keep Donation</Button>
+            <Button variant="danger" className="flex-1" isLoading={cancelLoading} onClick={handleCancelDonation}>
+              Yes, Cancel
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Offer to NGO Modal */}
       <Modal isOpen={showMatchModal} onClose={() => setShowMatchModal(false)} title="Offer Donation to NGO">

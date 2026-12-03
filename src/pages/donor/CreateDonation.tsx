@@ -64,7 +64,7 @@ export function CreateDonation() {
         food_category: form.food_category,
         quantity: parseInt(form.quantity),
         unit: form.unit,
-        preparation_time: form.preparation_time || undefined,
+        preparation_time: form.preparation_time ? new Date(form.preparation_time).toISOString() : undefined,
         pickup_deadline: new Date(form.pickup_deadline).toISOString(),
         storage_conditions: form.storage_conditions || undefined,
         packaging_status: form.packaging_status || undefined,

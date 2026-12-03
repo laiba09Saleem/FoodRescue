@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { StatCard } from '@/components/common/StatCard'
@@ -7,9 +8,20 @@ import { Button } from '@/components/common/Button'
 import { LoadingState } from '@/components/common/LoadingState'
 import { EmptyState } from '@/components/common/EmptyState'
 import { Modal } from '@/components/common/Modal'
-import { Home, Heart, Package, TrendingUp, Clock, Users, AlertCircle } from 'lucide-react'
-import { getNgoProfile, createNgoDemand, getNgoDemands, getNgoAcceptedMatches, getNgoOfferedMatches, acceptMatch, rejectMatch } from '@/services/ngo.service'
-import { getAvailableDonations } from '@/services/donation.service'
+import { Home, Heart, Package, TrendingUp, Clock, AlertCircle, XCircle, CheckCircle } from 'lucide-react'
+import {
+  getNgoProfile,
+  createNgoDemand,
+  closeNgoDemand,
+  getNgoDemands,
+  getNgoAcceptedMatches,
+  getNgoOfferedMatches,
+  getNgoMatchHistory,
+  acceptMatch,
+  rejectMatch,
+  claimDonation,
+} from '@/services/ngo.service'
+import { getAvailableDonations, getDonationAllocationSummary } from '@/services/donation.service'
 import { Donation, NgoDemand } from '@/types/database.types'
 import { formatDateTime } from '@/lib/utils'
 
@@ -35,14 +47,22 @@ const FOOD_CATEGORIES = [
 
 export function NgoDashboard() {
   const { profile } = useAuth()
+  const location = useLocation()
+  const navigate = useNavigate()
   const [ngoProfile, setNgoProfile] = useState<any>(null)
   const [demands, setDemands] = useState<NgoDemand[]>([])
   const [availableDonations, setAvailableDonations] = useState<Donation[]>([])
   const [offeredMatches, setOfferedMatches] = useState<any[]>([])
   const [acceptedMatches, setAcceptedMatches] = useState<any[]>([])
+  const [historyMatches, setHistoryMatches] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [showDemandModal, setShowDemandModal] = useState(false)
   const [showRejectModal, setShowRejectModal] = useState(false)
+  const [showClaimModal, setShowClaimModal] = useState(false)
+  const [selectedDonation, setSelectedDonation] = useState<Donation | null>(null)
+  const [claimMaxQty, setClaimMaxQty] = useState(0)
+  const [claimQty, setClaimQty] = useState(0)
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null)
   const [rejectReason, setRejectReason] = useState('')
   const [demandForm, setDemandForm] = useState({
@@ -51,6 +71,17 @@ export function NgoDashboard() {
     required_by: '',
   })
   const [actionLoading, setActionLoading] = useState(false)
+
+  const path = location.pathname
+  const activeTab = path.startsWith('/ngo/donations')
+    ? 'donations'
+    : path.startsWith('/ngo/demands')
+    ? 'demands'
+    : path.startsWith('/ngo/accepted')
+    ? 'accepted'
+    : path.startsWith('/ngo/history')
+    ? 'history'
+    : 'overview'
 
   useEffect(() => {
     loadData()
@@ -64,16 +95,18 @@ export function NgoDashboard() {
       if (!ngo) return
       setNgoProfile(ngo)
 
-      const [d, av, om, am] = await Promise.all([
+      const [d, av, om, am, hm] = await Promise.all([
         getNgoDemands(ngo.id),
         getAvailableDonations(),
         getNgoOfferedMatches(ngo.id),
         getNgoAcceptedMatches(ngo.id),
+        getNgoMatchHistory(ngo.id),
       ])
       setDemands(d)
       setAvailableDonations(av)
       setOfferedMatches(om)
       setAcceptedMatches(am)
+      setHistoryMatches(hm)
     } catch (err) {
       console.error(err)
     } finally {
@@ -84,12 +117,27 @@ export function NgoDashboard() {
   const handleCreateDemand = async () => {
     if (!ngoProfile) return
     setActionLoading(true)
+    setActionError(null)
     try {
       await createNgoDemand(ngoProfile.id, demandForm)
       await loadData()
       setShowDemandModal(false)
+      setDemandForm({ food_category: 'cooked_meals', requested_quantity: 100, required_by: '' })
     } catch (err: any) {
-      alert(err.message)
+      setActionError(err.message || 'Failed to create demand')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  const handleCloseDemand = async (demandId: string) => {
+    setActionLoading(true)
+    setActionError(null)
+    try {
+      await closeNgoDemand(demandId)
+      await loadData()
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to close demand')
     } finally {
       setActionLoading(false)
     }
@@ -98,12 +146,13 @@ export function NgoDashboard() {
   const handleAcceptMatch = async (matchId: string) => {
     if (!profile) return
     setActionLoading(true)
+    setActionError(null)
     try {
       const result = await acceptMatch(matchId, profile.id)
       if (!result.success) throw new Error(result.error)
       await loadData()
     } catch (err: any) {
-      alert(err.message)
+      setActionError(err.message || 'Failed to accept match')
     } finally {
       setActionLoading(false)
     }
@@ -112,19 +161,55 @@ export function NgoDashboard() {
   const handleRejectMatch = async () => {
     if (!profile || !selectedMatchId || !rejectReason.trim()) return
     setActionLoading(true)
+    setActionError(null)
     try {
       await rejectMatch(selectedMatchId, rejectReason, profile.id)
       await loadData()
       setShowRejectModal(false)
       setRejectReason('')
     } catch (err: any) {
-      alert(err.message)
+      setActionError(err.message || 'Failed to reject match')
     } finally {
       setActionLoading(false)
     }
   }
 
-  const activeDemandTotal = demands.filter(d => d.demand_status === 'active').reduce((sum, d) => sum + d.remaining_quantity, 0)
+  const openClaimModal = async (donation: Donation) => {
+    setActionError(null)
+    setSelectedDonation(donation)
+    try {
+      const summary = await getDonationAllocationSummary(donation.id)
+      const remaining = summary?.remaining_quantity ?? donation.quantity
+      setClaimMaxQty(remaining)
+      setClaimQty(remaining)
+      setShowClaimModal(true)
+    } catch {
+      setClaimMaxQty(donation.quantity)
+      setClaimQty(donation.quantity)
+      setShowClaimModal(true)
+    }
+  }
+
+  const handleClaimDonation = async () => {
+    if (!ngoProfile || !profile || !selectedDonation || claimQty <= 0) return
+    setActionLoading(true)
+    setActionError(null)
+    try {
+      await claimDonation(selectedDonation.id, ngoProfile.id, claimQty, profile.id)
+      setShowClaimModal(false)
+      await loadData()
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to claim donation')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  const activeDemandTotal = demands
+    .filter((d) => d.demand_status === 'active')
+    .reduce((sum, d) => sum + d.remaining_quantity, 0)
+
+  const activeAccepted = acceptedMatches.filter((m) => ['accepted', 'collected'].includes(m.status))
 
   return (
     <AppLayout navItems={NAV_ITEMS} roleName="NGO Organization">
@@ -153,133 +238,306 @@ export function NgoDashboard() {
           </Button>
         </div>
 
+        {actionError && (
+          <div className="p-4 bg-coral/10 border border-coral/20 rounded-lg flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-coral flex-shrink-0 mt-0.5" />
+            <p className="text-sm text-coral">{actionError}</p>
+          </div>
+        )}
+
         {loading ? (
           <LoadingState message="Loading NGO dashboard..." />
         ) : (
           <>
-            {/* Stats */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <StatCard title="Active Demand" value={`${activeDemandTotal} meals`} icon={Heart} iconColor="text-fresh" />
-              <StatCard title="Available Donations" value={availableDonations.length} icon={Package} iconColor="text-amber" iconBgColor="bg-amber/10" />
-              <StatCard title="Pending Offers" value={offeredMatches.length} icon={Clock} iconColor="text-blue-500" iconBgColor="bg-blue-50" />
-              <StatCard title="Accepted" value={acceptedMatches.length} icon={TrendingUp} iconColor="text-green-600" iconBgColor="bg-green-50" />
-            </div>
-
-            {/* Pending Offers */}
-            {offeredMatches.length > 0 && (
-              <div className="card">
-                <h2 className="text-xl font-heading font-semibold text-darktext mb-4">
-                  Pending Donation Offers
-                  <span className="ml-2 text-sm bg-amber/20 text-amber px-2 py-0.5 rounded-full">{offeredMatches.length}</span>
-                </h2>
-                <div className="space-y-3">
-                  {offeredMatches.map((match: any) => (
-                    <div key={match.id} className="p-4 border border-gray-100 rounded-lg">
-                      <div className="flex flex-col sm:flex-row justify-between items-start gap-3">
-                        <div className="flex-1">
-                          <h3 className="font-medium text-darktext">{match.donations?.food_name}</h3>
-                          <div className="flex flex-wrap gap-3 mt-2 text-sm text-gray-600">
-                            <span className="bg-mint/50 px-2 py-0.5 rounded">
-                              {match.allocated_quantity} {match.donations?.unit}
-                            </span>
-                            <span>Pickup by: {formatDateTime(match.donations?.pickup_deadline)}</span>
-                          </div>
-                          <p className="text-xs text-gray-500 mt-1">{match.donations?.pickup_address}</p>
-                          {match.donations?.storage_conditions && (
-                            <p className="text-xs text-gray-500 mt-1">Storage: {match.donations.storage_conditions}</p>
-                          )}
-                        </div>
-                        <div className="flex gap-2 w-full sm:w-auto">
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            isLoading={actionLoading}
-                            onClick={() => handleAcceptMatch(match.id)}
-                            className="flex-1 sm:flex-none"
-                          >
-                            Accept
-                          </Button>
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            onClick={() => { setSelectedMatchId(match.id); setShowRejectModal(true) }}
-                            className="flex-1 sm:flex-none"
-                          >
-                            Reject
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+            {activeTab === 'overview' && (
+              <>
+                {/* Stats */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <StatCard title="Active Demand" value={`${activeDemandTotal} meals`} icon={Heart} iconColor="text-fresh" />
+                  <StatCard title="Available Donations" value={availableDonations.length} icon={Package} iconColor="text-amber" iconBgColor="bg-amber/10" />
+                  <StatCard title="Pending Offers" value={offeredMatches.length} icon={Clock} iconColor="text-blue-500" iconBgColor="bg-blue-50" />
+                  <StatCard title="Accepted" value={acceptedMatches.length} icon={TrendingUp} iconColor="text-green-600" iconBgColor="bg-green-50" />
                 </div>
+
+                {/* Pending Offers */}
+                {offeredMatches.length > 0 && (
+                  <div className="card">
+                    <h2 className="text-xl font-heading font-semibold text-darktext mb-4">
+                      Pending Donation Offers
+                      <span className="ml-2 text-sm bg-amber/20 text-amber px-2 py-0.5 rounded-full">{offeredMatches.length}</span>
+                    </h2>
+                    <div className="space-y-3">
+                      {offeredMatches.map((match: any) => (
+                        <div key={match.id} className="p-4 border border-gray-100 rounded-lg">
+                          <div className="flex flex-col sm:flex-row justify-between items-start gap-3">
+                            <div className="flex-1">
+                              <h3 className="font-medium text-darktext">{match.donations?.food_name}</h3>
+                              <div className="flex flex-wrap gap-3 mt-2 text-sm text-gray-600">
+                                <span className="bg-mint/50 px-2 py-0.5 rounded">
+                                  {match.allocated_quantity} {match.donations?.unit}
+                                </span>
+                                <span>Pickup by: {formatDateTime(match.donations?.pickup_deadline)}</span>
+                              </div>
+                              <p className="text-xs text-gray-500 mt-1">{match.donations?.pickup_address}</p>
+                              {match.donations?.storage_conditions && (
+                                <p className="text-xs text-gray-500 mt-1">Storage: {match.donations.storage_conditions}</p>
+                              )}
+                            </div>
+                            <div className="flex gap-2 w-full sm:w-auto">
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                isLoading={actionLoading}
+                                onClick={() => handleAcceptMatch(match.id)}
+                                className="flex-1 sm:flex-none"
+                              >
+                                Accept
+                              </Button>
+                              <Button
+                                variant="danger"
+                                size="sm"
+                                onClick={() => { setSelectedMatchId(match.id); setShowRejectModal(true) }}
+                                className="flex-1 sm:flex-none"
+                              >
+                                Reject
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Available Donations Preview */}
+                <div className="card">
+                  <div className="flex justify-between items-center mb-4">
+                    <h2 className="text-xl font-heading font-semibold text-darktext">Available Donations Nearby</h2>
+                    <button
+                      onClick={() => navigate('/ngo/donations')}
+                      className="text-fresh hover:text-fresh-dark text-sm font-medium"
+                    >
+                      View All →
+                    </button>
+                  </div>
+                  {availableDonations.length === 0 ? (
+                    <EmptyState icon={Package} title="No donations available" description="Check back soon for new donation listings" />
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr className="border-b border-gray-100">
+                            <th className="text-left py-3 px-2 text-gray-500 font-medium">Food Item</th>
+                            <th className="text-left py-3 px-2 text-gray-500 font-medium">Quantity</th>
+                            <th className="text-left py-3 px-2 text-gray-500 font-medium hidden sm:table-cell">Deadline</th>
+                            <th className="text-left py-3 px-2 text-gray-500 font-medium">Status</th>
+                            <th className="text-right py-3 px-2 text-gray-500 font-medium">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {availableDonations.slice(0, 6).map((donation) => (
+                            <tr key={donation.id} className="border-b border-gray-50 hover:bg-gray-50 transition">
+                              <td className="py-3 px-2">
+                                <div className="font-medium text-darktext">{donation.food_name}</div>
+                                <div className="text-xs text-gray-500 capitalize">{donation.food_category.replace('_', ' ')}</div>
+                              </td>
+                              <td className="py-3 px-2">{donation.quantity} {donation.unit}</td>
+                              <td className="py-3 px-2 hidden sm:table-cell text-gray-600">{formatDateTime(donation.pickup_deadline)}</td>
+                              <td className="py-3 px-2"><StatusBadge status={donation.status} /></td>
+                              <td className="py-3 px-2 text-right">
+                                <Button size="sm" variant="primary" onClick={() => openClaimModal(donation)}>
+                                  Claim
+                                </Button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {/* Active Demands Preview */}
+                <div className="card">
+                  <div className="flex justify-between items-center mb-4">
+                    <h2 className="text-xl font-heading font-semibold text-darktext">Active Demands</h2>
+                    <Button variant="outline" size="sm" onClick={() => setShowDemandModal(true)}>
+                      Add Demand
+                    </Button>
+                  </div>
+                  {demands.filter((d) => d.demand_status === 'active').length === 0 ? (
+                    <EmptyState
+                      icon={Heart}
+                      title="No active demands"
+                      description="Publish your food requirements to receive matching donations"
+                      action={{ label: 'Publish Demand', onClick: () => setShowDemandModal(true) }}
+                    />
+                  ) : (
+                    <div className="space-y-2">
+                      {demands.filter((d) => d.demand_status === 'active').map((demand) => (
+                        <div key={demand.id} className="p-3 border border-gray-100 rounded-lg flex justify-between items-center gap-3">
+                          <div>
+                            <span className="font-medium text-darktext text-sm capitalize">{demand.food_category.replace('_', ' ')}</span>
+                            <div className="text-xs text-gray-500 mt-0.5">
+                              Remaining: {demand.remaining_quantity} / {demand.requested_quantity}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <div className="w-24 h-2 bg-gray-100 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-fresh rounded-full"
+                                style={{ width: `${((demand.requested_quantity - demand.remaining_quantity) / demand.requested_quantity) * 100}%` }}
+                              />
+                            </div>
+                            <button
+                              onClick={() => handleCloseDemand(demand.id)}
+                              className="text-gray-400 hover:text-coral transition"
+                              title="Close demand"
+                            >
+                              <XCircle className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {activeTab === 'donations' && (
+              <div className="card">
+                <h2 className="text-xl font-heading font-semibold text-darktext mb-4">Available Donations</h2>
+                {availableDonations.length === 0 ? (
+                  <EmptyState icon={Package} title="No donations available" description="Check back soon for new donation listings" />
+                ) : (
+                  <div className="space-y-3">
+                    {availableDonations.map((donation) => (
+                      <div key={donation.id} className="p-4 border border-gray-100 rounded-lg flex flex-col sm:flex-row justify-between items-start gap-3">
+                        <div className="flex-1">
+                          <div className="flex items-center gap-2">
+                            <h3 className="font-semibold text-darktext">{donation.food_name}</h3>
+                            <StatusBadge status={donation.status} />
+                          </div>
+                          <div className="flex flex-wrap gap-3 mt-1 text-sm text-gray-600">
+                            <span className="bg-mint/50 px-2 py-0.5 rounded font-medium">{donation.quantity} {donation.unit}</span>
+                            <span className="capitalize">{donation.food_category.replace('_', ' ')}</span>
+                            <span>{donation.city}</span>
+                          </div>
+                          <p className="text-xs text-gray-500 mt-1">{donation.pickup_address}</p>
+                          <p className="text-xs text-gray-400 mt-1">Deadline: {formatDateTime(donation.pickup_deadline)}</p>
+                        </div>
+                        <Button variant="primary" size="sm" onClick={() => openClaimModal(donation)}>
+                          Claim Donation
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
-            {/* Available Donations */}
-            <div className="card">
-              <h2 className="text-xl font-heading font-semibold text-darktext mb-4">Available Donations Nearby</h2>
-              {availableDonations.length === 0 ? (
-                <EmptyState icon={Package} title="No donations available" description="Check back soon for new donation listings" />
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-gray-100">
-                        <th className="text-left py-3 px-2 text-gray-500 font-medium">Food Item</th>
-                        <th className="text-left py-3 px-2 text-gray-500 font-medium">Quantity</th>
-                        <th className="text-left py-3 px-2 text-gray-500 font-medium hidden sm:table-cell">Deadline</th>
-                        <th className="text-left py-3 px-2 text-gray-500 font-medium">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {availableDonations.slice(0, 8).map((donation) => (
-                        <tr key={donation.id} className="border-b border-gray-50 hover:bg-gray-50 transition">
-                          <td className="py-3 px-2">
-                            <div className="font-medium text-darktext">{donation.food_name}</div>
-                            <div className="text-xs text-gray-500">{donation.food_category}</div>
-                          </td>
-                          <td className="py-3 px-2">{donation.quantity} {donation.unit}</td>
-                          <td className="py-3 px-2 hidden sm:table-cell text-gray-600">{formatDateTime(donation.pickup_deadline)}</td>
-                          <td className="py-3 px-2"><StatusBadge status={donation.status} /></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+            {activeTab === 'demands' && (
+              <div className="card">
+                <div className="flex justify-between items-center mb-4">
+                  <h2 className="text-xl font-heading font-semibold text-darktext">My Demands</h2>
+                  <Button variant="primary" size="sm" onClick={() => setShowDemandModal(true)}>
+                    Publish Demand
+                  </Button>
                 </div>
-              )}
-            </div>
-
-            {/* Active Demands */}
-            <div className="card">
-              <div className="flex justify-between items-center mb-4">
-                <h2 className="text-xl font-heading font-semibold text-darktext">Active Demands</h2>
-                <Button variant="outline" size="sm" onClick={() => setShowDemandModal(true)}>
-                  Add Demand
-                </Button>
+                {demands.length === 0 ? (
+                  <EmptyState
+                    icon={Heart}
+                    title="No demands published"
+                    description="Publish your food requirements to receive matching donations"
+                    action={{ label: 'Publish Demand', onClick: () => setShowDemandModal(true) }}
+                  />
+                ) : (
+                  <div className="space-y-3">
+                    {demands.map((demand) => (
+                      <div key={demand.id} className="p-4 border border-gray-100 rounded-lg flex justify-between items-center gap-4">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-darktext capitalize">{demand.food_category.replace('_', ' ')}</span>
+                            <StatusBadge status={demand.demand_status} />
+                          </div>
+                          <p className="text-sm text-gray-600 mt-1">
+                            Remaining: {demand.remaining_quantity} / {demand.requested_quantity}
+                          </p>
+                          {demand.required_by && (
+                            <p className="text-xs text-gray-400 mt-1">Required by: {formatDateTime(demand.required_by)}</p>
+                          )}
+                        </div>
+                        {demand.demand_status === 'active' && (
+                          <Button variant="outline" size="sm" isLoading={actionLoading} onClick={() => handleCloseDemand(demand.id)}>
+                            Close
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-              {demands.filter(d => d.demand_status === 'active').length === 0 ? (
-                <EmptyState icon={Heart} title="No active demands" description="Publish your food requirements to receive matching donations" action={{ label: 'Publish Demand', onClick: () => setShowDemandModal(true) }} />
-              ) : (
-                <div className="space-y-2">
-                  {demands.filter(d => d.demand_status === 'active').map((demand) => (
-                    <div key={demand.id} className="p-3 border border-gray-100 rounded-lg flex justify-between items-center">
-                      <div>
-                        <span className="font-medium text-darktext text-sm">{demand.food_category}</span>
-                        <div className="text-xs text-gray-500 mt-0.5">
-                          Remaining: {demand.remaining_quantity} / {demand.requested_quantity}
+            )}
+
+            {activeTab === 'accepted' && (
+              <div className="card">
+                <h2 className="text-xl font-heading font-semibold text-darktext mb-4">Accepted Donations</h2>
+                {activeAccepted.length === 0 ? (
+                  <EmptyState
+                    icon={TrendingUp}
+                    title="No active accepted donations"
+                    description="Accepted donations awaiting pickup or in delivery will appear here"
+                    action={{ label: 'Browse Donations', onClick: () => navigate('/ngo/donations') }}
+                  />
+                ) : (
+                  <div className="space-y-3">
+                    {activeAccepted.map((match: any) => (
+                      <div key={match.id} className="p-4 border border-gray-100 rounded-lg flex flex-col sm:flex-row justify-between items-start gap-3">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h3 className="font-semibold text-darktext">{match.donations?.food_name}</h3>
+                            <StatusBadge status={match.status} />
+                          </div>
+                          <p className="text-sm text-gray-600 mt-1">
+                            Allocated: <strong>{match.allocated_quantity} {match.donations?.unit}</strong>
+                          </p>
+                          <p className="text-xs text-gray-500 mt-1">Pickup: {match.donations?.pickup_address}</p>
+                          <p className="text-xs text-gray-400 mt-1">Deadline: {formatDateTime(match.donations?.pickup_deadline)}</p>
                         </div>
                       </div>
-                      <div className="w-24 h-2 bg-gray-100 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-fresh rounded-full"
-                          style={{ width: `${((demand.requested_quantity - demand.remaining_quantity) / demand.requested_quantity) * 100}%` }}
-                        />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'history' && (
+              <div className="card">
+                <h2 className="text-xl font-heading font-semibold text-darktext mb-4">Distribution History</h2>
+                {historyMatches.length === 0 ? (
+                  <EmptyState icon={CheckCircle} title="No history yet" description="Completed, rejected, and cancelled matches will appear here" />
+                ) : (
+                  <div className="space-y-3">
+                    {historyMatches.map((match: any) => (
+                      <div key={match.id} className="p-4 border border-gray-100 rounded-lg flex justify-between items-start gap-3">
+                        <div>
+                          <h3 className="font-medium text-darktext">{match.donations?.food_name}</h3>
+                          <p className="text-sm text-gray-600 mt-1">
+                            Quantity: {match.allocated_quantity} {match.donations?.unit}
+                          </p>
+                          {match.rejection_reason && (
+                            <p className="text-xs text-coral mt-1">Reason: {match.rejection_reason}</p>
+                          )}
+                          <p className="text-xs text-gray-400 mt-1">{formatDateTime(match.created_at)}</p>
+                        </div>
+                        <StatusBadge status={match.status} />
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
       </div>
@@ -323,6 +581,42 @@ export function NgoDashboard() {
             <Button variant="primary" className="flex-1" isLoading={actionLoading} onClick={handleCreateDemand}>Publish Demand</Button>
           </div>
         </div>
+      </Modal>
+
+      {/* Claim Donation Modal */}
+      <Modal isOpen={showClaimModal} onClose={() => setShowClaimModal(false)} title="Claim Donation">
+        {selectedDonation && (
+          <div className="space-y-4">
+            <div className="p-4 bg-mint/30 rounded-lg">
+              <p className="font-semibold text-darktext">{selectedDonation.food_name}</p>
+              <p className="text-xs text-gray-500 mt-1">{selectedDonation.pickup_address}</p>
+            </div>
+            <div>
+              <label className="label">Quantity to claim ({selectedDonation.unit})</label>
+              <input
+                type="number"
+                className="input"
+                min="1"
+                max={claimMaxQty}
+                value={claimQty}
+                onChange={(e) => setClaimQty(parseInt(e.target.value) || 0)}
+              />
+              <p className="text-xs text-gray-400 mt-1">Available: {claimMaxQty} {selectedDonation.unit}</p>
+            </div>
+            <div className="flex gap-3">
+              <Button variant="outline" className="flex-1" onClick={() => setShowClaimModal(false)}>Cancel</Button>
+              <Button
+                variant="primary"
+                className="flex-1"
+                isLoading={actionLoading}
+                disabled={claimQty <= 0 || claimQty > claimMaxQty}
+                onClick={handleClaimDonation}
+              >
+                Confirm Claim
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* Reject Modal */}

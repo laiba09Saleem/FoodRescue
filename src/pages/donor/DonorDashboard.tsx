@@ -131,7 +131,7 @@ export function DonorDashboard() {
                   description="Create your first donation to get started rescuing food"
                   action={{
                     label: 'Create Donation',
-                    onClick: () => window.location.href = '/donor/create',
+                    onClick: () => navigate('/donor/create'),
                   }}
                 />
               ) : (

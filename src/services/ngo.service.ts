@@ -26,7 +26,7 @@ export async function createNgoDemand(
       food_category: input.food_category,
       requested_quantity: input.requested_quantity,
       remaining_quantity: input.requested_quantity,
-      required_by: input.required_by || null,
+      required_by: input.required_by ? new Date(input.required_by).toISOString() : null,
       demand_status: 'active',
     })
     .select()
@@ -111,4 +111,58 @@ export async function getNgoOfferedMatches(ngoId: string) {
 
   if (error) throw error
   return data || []
+}
+
+export async function getNgoMatchHistory(ngoId: string) {
+  const { data, error } = await supabase
+    .from('matches')
+    .select(`
+      *,
+      donations(food_name, food_category, quantity, unit, pickup_deadline, pickup_address, status)
+    `)
+    .eq('ngo_id', ngoId)
+    .in('status', ['delivered', 'rejected', 'cancelled'])
+    .order('created_at', { ascending: false })
+
+  if (error) throw error
+  return data || []
+}
+
+export async function closeNgoDemand(demandId: string) {
+  const { error } = await supabase
+    .from('ngo_demands')
+    .update({ demand_status: 'cancelled' })
+    .eq('id', demandId)
+
+  if (error) throw error
+}
+
+export async function claimDonation(
+  donationId: string,
+  ngoId: string,
+  quantity: number,
+  userId: string
+) {
+  const { data: match, error: insertError } = await supabase
+    .from('matches')
+    .insert({
+      donation_id: donationId,
+      ngo_id: ngoId,
+      allocated_quantity: quantity,
+      status: 'offered',
+      match_reason: { source: 'ngo_direct_claim' },
+    })
+    .select()
+    .single()
+
+  if (insertError) throw insertError
+
+  const result = await acceptMatch(match.id, userId)
+  if (!result?.success) {
+    // Clean up offered match if accept_match failed (e.g. quantity exceeded)
+    await supabase.from('matches').delete().eq('id', match.id)
+    throw new Error(result?.error || 'Failed to claim donation')
+  }
+
+  return result
 }
