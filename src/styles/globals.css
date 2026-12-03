@@ -1,0 +1,56 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Inter', sans-serif;
+  color: #24312D;
+  background-color: #F7F8F4;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-weight: 600;
+}
+
+@layer components {
+  .btn {
+    @apply px-4 py-2 rounded-lg font-medium transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2;
+  }
+
+  .btn-primary {
+    @apply bg-fresh text-white hover:bg-fresh-dark focus:ring-fresh;
+  }
+
+  .btn-secondary {
+    @apply bg-forest text-white hover:bg-forest-dark focus:ring-forest;
+  }
+
+  .btn-outline {
+    @apply border-2 border-fresh text-fresh hover:bg-fresh hover:text-white focus:ring-fresh;
+  }
+
+  .btn-danger {
+    @apply bg-coral text-white hover:bg-red-700 focus:ring-coral;
+  }
+
+  .card {
+    @apply bg-white rounded-xl shadow-sm border border-gray-100 p-6;
+  }
+
+  .input {
+    @apply w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-fresh focus:border-transparent;
+  }
+
+  .label {
+    @apply block text-sm font-medium text-darktext mb-1;
+  }
+}
