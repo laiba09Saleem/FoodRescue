@@ -12,28 +12,24 @@ export async function getNgoProfile(userId: string): Promise<NgoProfile | null> 
 }
 
 export async function createNgoDemand(
-  ngoId: string,
+  _ngoId: string,
   input: {
     food_category: string
     requested_quantity: number
     required_by?: string
   }
 ): Promise<NgoDemand> {
-  const { data, error } = await supabase
-    .from('ngo_demands')
-    .insert({
-      ngo_id: ngoId,
-      food_category: input.food_category,
-      requested_quantity: input.requested_quantity,
-      remaining_quantity: input.requested_quantity,
-      required_by: input.required_by ? new Date(input.required_by).toISOString() : null,
-      demand_status: 'active',
-    })
-    .select()
-    .single()
+  const { data, error } = await supabase.rpc('create_ngo_demand', {
+    p_food_category: input.food_category,
+    p_requested_quantity: input.requested_quantity,
+    p_required_by: input.required_by ? new Date(input.required_by).toISOString() : null,
+  })
 
   if (error) throw error
-  return data
+  if (!data?.success) {
+    throw new Error(data?.error || 'Failed to create demand')
+  }
+  return data.demand as NgoDemand
 }
 
 export async function getNgoDemands(ngoId: string): Promise<NgoDemand[]> {
@@ -82,21 +78,10 @@ export async function rejectMatch(matchId: string, reason: string, userId: strin
   }
 }
 
-export async function getNgoAcceptedMatches(ngoId: string) {
-  const { data, error } = await supabase
-    .from('matches')
-    .select(`
-      *,
-      donations(food_name, food_category, quantity, unit, pickup_deadline, pickup_address, status),
-      ngo_demands(food_category, requested_quantity),
-      assignments(id, volunteer_id, pickup_status, delivery_status, pickup_at, delivered_at)
-    `)
-    .eq('ngo_id', ngoId)
-    .in('status', ['accepted', 'collected', 'delivered'])
-    .order('accepted_at', { ascending: false })
-
+export async function getNgoAcceptedMatches(_ngoId: string) {
+  const { data, error } = await supabase.rpc('get_ngo_accepted_matches')
   if (error) throw error
-  return data || []
+  return Array.isArray(data) ? data : []
 }
 
 export async function getNgoOfferedMatches(ngoId: string) {
@@ -140,30 +125,19 @@ export async function closeNgoDemand(demandId: string) {
 
 export async function claimDonation(
   donationId: string,
-  ngoId: string,
+  _ngoId: string,
   quantity: number,
-  userId: string
+  _userId: string
 ) {
-  const { data: match, error: insertError } = await supabase
-    .from('matches')
-    .insert({
-      donation_id: donationId,
-      ngo_id: ngoId,
-      allocated_quantity: quantity,
-      status: 'offered',
-      match_reason: { source: 'ngo_direct_claim' },
-    })
-    .select()
-    .single()
+  const { data, error } = await supabase.rpc('claim_donation', {
+    p_donation_id: donationId,
+    p_quantity: quantity,
+  })
 
-  if (insertError) throw insertError
-
-  const result = await acceptMatch(match.id, userId)
-  if (!result?.success) {
-    // Clean up offered match if accept_match failed (e.g. quantity exceeded)
-    await supabase.from('matches').delete().eq('id', match.id)
-    throw new Error(result?.error || 'Failed to claim donation')
+  if (error) throw error
+  if (!data?.success) {
+    throw new Error(data?.error || 'Failed to claim donation')
   }
 
-  return result
+  return data
 }

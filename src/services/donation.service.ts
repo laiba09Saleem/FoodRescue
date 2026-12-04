@@ -157,6 +157,21 @@ export async function getDonationAllocationSummary(donationId: string) {
   return data
 }
 
+export async function getDonationDetailBundle(donationId: string) {
+  const { data, error } = await supabase.rpc('get_donation_detail_bundle', {
+    p_donation_id: donationId,
+  })
+  if (error) throw error
+  if (!data?.success) {
+    throw new Error(data?.error || 'Failed to load donation details')
+  }
+  return {
+    donation: data.donation as Donation,
+    matches: (data.matches || []) as any[],
+    events: (data.events || []) as any[],
+  }
+}
+
 export async function getDonationMatches(donationId: string) {
   const { data, error } = await supabase
     .from('matches')

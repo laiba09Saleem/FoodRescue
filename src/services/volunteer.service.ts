@@ -13,91 +13,33 @@ export async function getVolunteerProfile(userId: string): Promise<VolunteerProf
 }
 
 export async function getAvailableAssignments(city?: string) {
-  let query = supabase
-    .from('assignments')
-    .select(`
-      *,
-      donations(food_name, quantity, unit, pickup_address, pickup_deadline, city),
-      matches(allocated_quantity, ngo_id, ngo_profiles(organization_name, address))
-    `)
-    .eq('pickup_status', 'pending')
-    .is('volunteer_id', null)
-
-  if (city) {
-    query = query.eq('donations.city', city)
-  }
-
-  const { data, error } = await query.order('assigned_at', { ascending: true })
+  const { data, error } = await supabase.rpc('get_available_tasks', {
+    p_city: city || null,
+  })
   if (error) throw error
-  return data || []
+  return Array.isArray(data) ? data : []
 }
 
-export async function getVolunteerAssignments(volunteerId: string): Promise<Assignment[]> {
-  const { data, error } = await supabase
-    .from('assignments')
-    .select(`
-      *,
-      donations(food_name, quantity, unit, pickup_address, pickup_deadline, donor_id, donor_profiles(organization_name)),
-      matches(allocated_quantity, ngo_id, ngo_profiles(organization_name, address))
-    `)
-    .eq('volunteer_id', volunteerId)
-    .order('assigned_at', { ascending: false })
-
+export async function getVolunteerAssignments(_volunteerId: string): Promise<Assignment[]> {
+  const { data, error } = await supabase.rpc('get_my_assignments')
   if (error) throw error
-  return data || []
+  return Array.isArray(data) ? (data as Assignment[]) : []
 }
 
-export async function acceptAssignment(assignmentId: string, userId: string) {
-  const { data: volunteer, error: volError } = await supabase
-    .from('volunteer_profiles')
-    .select('id')
-    .eq('user_id', userId)
-    .single()
-
-  if (volError || !volunteer) throw new Error('Volunteer profile not found')
-
-  const { error } = await supabase
-    .from('assignments')
-    .update({
-      volunteer_id: volunteer.id,
-      pickup_status: 'accepted',
-      accepted_at: new Date().toISOString(),
-    })
-    .eq('id', assignmentId)
-
-  if (error) throw error
-
-  const { data: assignment } = await supabase
-    .from('assignments')
-    .select('donation_id, match_id')
-    .eq('id', assignmentId)
-    .single()
-
-  if (assignment) {
-    await supabase.from('rescue_events').insert({
-      donation_id: assignment.donation_id,
-      match_id: assignment.match_id,
-      assignment_id: assignmentId,
-      actor_id: userId,
-      event_type: 'assignment_accepted',
-      description: 'Volunteer accepted pickup assignment',
-    })
-  }
-
-  // Update volunteer availability
-  await supabase
-    .from('volunteer_profiles')
-    .update({ availability_status: 'assigned' })
-    .eq('id', volunteer.id)
-
-  // Generate confirmation code
+export async function acceptAssignment(assignmentId: string, _userId: string) {
   const code = Math.random().toString(36).substring(2, 8).toUpperCase()
   const codeHash = await hashCode(code)
 
-  await supabase.from('delivery_confirmations').upsert({
-    assignment_id: assignmentId,
-    confirmation_code_hash: codeHash,
-  }, { onConflict: 'assignment_id' })
+  const { data, error } = await supabase.rpc('accept_assignment', {
+    p_assignment_id: assignmentId,
+    p_code_hash: codeHash,
+    p_plain_code: code,
+  })
+
+  if (error) throw error
+  if (!data?.success) {
+    throw new Error(data?.error || 'Failed to accept task')
+  }
 
   return { code }
 }
@@ -116,7 +58,7 @@ export async function updateVolunteerAvailability(
 
 export async function submitSafetyCheck(
   donationId: string,
-  userId: string,
+  _userId: string,
   checks: {
     preparation_time_confirmed: boolean
     storage_confirmed: boolean
@@ -125,14 +67,37 @@ export async function submitSafetyCheck(
     notes?: string
   }
 ) {
-  const { error } = await supabase.from('safety_checks').insert({
-    donation_id: donationId,
-    checked_by: userId,
-    ...checks,
-    review_status: 'pending',
+  const { data, error } = await supabase.rpc('submit_safety_check', {
+    p_donation_id: donationId,
+    p_preparation_time_confirmed: checks.preparation_time_confirmed,
+    p_storage_confirmed: checks.storage_confirmed,
+    p_packaging_confirmed: checks.packaging_confirmed,
+    p_contamination_check_passed: checks.contamination_check_passed,
+    p_notes: checks.notes || null,
   })
 
   if (error) throw error
+  if (!data?.success) {
+    throw new Error(data?.error || 'Failed to submit safety check')
+  }
+  return data
+}
+
+export async function regenerateDeliveryCode(assignmentId: string) {
+  const code = Math.random().toString(36).substring(2, 8).toUpperCase()
+  const codeHash = await hashCode(code)
+
+  const { data, error } = await supabase.rpc('regenerate_delivery_code', {
+    p_assignment_id: assignmentId,
+    p_code_hash: codeHash,
+    p_plain_code: code,
+  })
+
+  if (error) throw error
+  if (!data?.success) {
+    throw new Error(data?.error || 'Failed to regenerate code')
+  }
+  return { code }
 }
 
 export async function rejectAssignment(assignmentId: string, reason: string, userId: string) {

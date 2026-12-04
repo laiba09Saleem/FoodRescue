@@ -8,7 +8,7 @@ import { LoadingState } from '@/components/common/LoadingState'
 import { Modal } from '@/components/common/Modal'
 import { RescueFlow2D } from '@/components/common/RescueFlow2D'
 import { Home, Plus, Package, TrendingUp, ArrowLeft, Users, AlertTriangle, XCircle } from 'lucide-react'
-import { getDonationById, getDonationMatches, getDonationEvents, updateDonationStatus, canTransition } from '@/services/donation.service'
+import { getDonationDetailBundle, updateDonationStatus, canTransition } from '@/services/donation.service'
 import { getNgoRecommendations, createMatch } from '@/services/matching.service'
 import { Donation, DonationStatus } from '@/types/database.types'
 import { formatDateTime } from '@/lib/utils'
@@ -43,22 +43,21 @@ export function DonationDetail() {
   const loadData = async (donationId: string) => {
     try {
       setLoading(true)
-      const [don, m, e, recs] = await Promise.all([
-        getDonationById(donationId),
-        getDonationMatches(donationId),
-        getDonationEvents(donationId),
-        getNgoRecommendations(donationId),
+      const [bundle, recs] = await Promise.all([
+        getDonationDetailBundle(donationId),
+        getNgoRecommendations(donationId).catch(() => []),
       ])
-      setDonation(don)
-      setMatches(m)
-      setEvents(e)
+      setDonation(bundle.donation)
+      setMatches(bundle.matches)
+      setEvents(bundle.events)
       setRecommendations(recs)
 
-      const accepted = m.filter((x: any) => ['accepted', 'collected', 'delivered'].includes(x.status))
+      const accepted = bundle.matches.filter((x: any) => ['accepted', 'collected', 'delivered'].includes(x.status))
       const allocatedQty = accepted.reduce((s: number, x: any) => s + x.allocated_quantity, 0)
-      setAllocation({ total: don.quantity, allocated: allocatedQty, remaining: don.quantity - allocatedQty })
-    } catch (err) {
+      setAllocation({ total: bundle.donation.quantity, allocated: allocatedQty, remaining: bundle.donation.quantity - allocatedQty })
+    } catch (err: any) {
       console.error(err)
+      setActionError(err.message || 'Failed to load donation details')
     } finally {
       setLoading(false)
     }
@@ -131,7 +130,17 @@ export function DonationDetail() {
         )}
 
         {/* 2D Live Rescue Flow */}
-        <RescueFlow2D donationStatus={donation.status} />
+        {(() => {
+          const allAssignments = matches.flatMap((m: any) => m.assignments || [])
+          const primaryAssign = allAssignments.find((a: any) => !['cancelled', 'rejected', 'failed'].includes(a.pickup_status))
+          return (
+            <RescueFlow2D
+              donationStatus={donation.status}
+              pickupStatus={primaryAssign?.pickup_status}
+              deliveryStatus={primaryAssign?.delivery_status}
+            />
+          )
+        })()}
 
         {/* Urgency warning */}
         {isActive && hoursLeft < 6 && hoursLeft > 0 && (
@@ -185,6 +194,7 @@ export function DonationDetail() {
                           <span className="font-medium">{m.ngo_profiles?.organization_name}</span>
                           {activeAssignment && (
                             <p className="text-xs text-gray-600 mt-0.5">
+                              {activeAssignment.volunteer_name ? `Volunteer: ${activeAssignment.volunteer_name} • ` : ''}
                               Pickup: <span className="capitalize font-medium">{activeAssignment.pickup_status.replace(/_/g, ' ')}</span>
                               {' • '}
                               Delivery: <span className="capitalize font-medium">{activeAssignment.delivery_status.replace(/_/g, ' ')}</span>

@@ -19,10 +19,12 @@ import {
   cancelAssignment,
   confirmPickup,
   verifyDelivery,
+  regenerateDeliveryCode,
   updateVolunteerAvailability,
   submitSafetyCheck,
 } from '@/services/volunteer.service'
 import { formatDateTime } from '@/lib/utils'
+import { supabase } from '@/lib/supabase'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts'
 
 const NAV_ITEMS = [
@@ -78,17 +80,25 @@ export function VolunteerDashboard() {
     if (!profile) return
     try {
       setLoading(true)
-      const vp = await getVolunteerProfile(profile.id)
-      if (!vp) return
-      setVolunteerProfile(vp)
-      const [assignmentsData, tasksData] = await Promise.all([
-        getVolunteerAssignments(vp.id),
+      let [vp, tasksData, assignmentsData] = await Promise.all([
+        getVolunteerProfile(profile.id),
         getAvailableAssignments(),
+        getVolunteerAssignments(''),
       ])
-      setAssignments(assignmentsData)
+      if (!vp) {
+        const { data: createdVp } = await supabase
+          .from('volunteer_profiles')
+          .insert({ user_id: profile.id, city: 'Lahore', availability_status: 'available' })
+          .select()
+          .single()
+        vp = createdVp || null
+      }
+      setVolunteerProfile(vp)
       setAvailableTasks(tasksData)
-    } catch (err) {
+      setAssignments(assignmentsData)
+    } catch (err: any) {
       console.error(err)
+      setActionError(err.message || 'Failed to load tasks')
     } finally {
       setLoading(false)
     }
@@ -223,9 +233,9 @@ export function VolunteerDashboard() {
               Deadline: {formatDateTime(assignment.donations.pickup_deadline)}
             </p>
           )}
-          {!isAvailableTask && localStorage.getItem(`foodrescue_code_${assignment.id}`) && assignment.delivery_status !== 'delivered' && (
+          {!isAvailableTask && (assignment.handover_code || localStorage.getItem(`foodrescue_code_${assignment.id}`)) && assignment.delivery_status !== 'delivered' && (
             <p className="text-xs text-forest mt-1.5 font-mono bg-mint/40 inline-block px-2 py-0.5 rounded">
-              Delivery Code: <strong>{localStorage.getItem(`foodrescue_code_${assignment.id}`)}</strong>
+              Handover Code: <strong>{assignment.handover_code || localStorage.getItem(`foodrescue_code_${assignment.id}`)}</strong>
             </p>
           )}
         </div>
@@ -275,6 +285,7 @@ export function VolunteerDashboard() {
             onClick={() => {
               setSelectedAssignment(assignment)
               setDeliveredQty(assignment.matches?.allocated_quantity || 0)
+              setVerifyCode(assignment.handover_code || localStorage.getItem(`foodrescue_code_${assignment.id}`) || '')
               setShowVerifyModal(true)
             }}
           >
@@ -467,8 +478,15 @@ export function VolunteerDashboard() {
           <div className="p-4 bg-mint/40 rounded-lg text-2xl font-mono font-bold tracking-widest text-forest">
             {generatedCode}
           </div>
-          <Button variant="primary" className="w-full" onClick={() => setShowCodeModal(false)}>
-            Got It
+          <Button
+            variant="primary"
+            className="w-full"
+            onClick={() => {
+              setShowCodeModal(false)
+              navigate('/volunteer/assignments')
+            }}
+          >
+            Got It — Go to My Assignments
           </Button>
         </div>
       </Modal>
@@ -536,7 +554,29 @@ export function VolunteerDashboard() {
       <Modal isOpen={showVerifyModal} onClose={() => setShowVerifyModal(false)} title="Verify Delivery">
         <div className="space-y-4">
           <div>
-            <label className="label">Confirmation Code</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="label mb-0">Confirmation Code</label>
+              <button
+                type="button"
+                className="text-xs text-fresh hover:text-fresh-dark font-medium"
+                onClick={async () => {
+                  if (!selectedAssignment) return
+                  try {
+                    setActionLoading(true)
+                    const { code } = await regenerateDeliveryCode(selectedAssignment.id)
+                    setVerifyCode(code)
+                    localStorage.setItem(`foodrescue_code_${selectedAssignment.id}`, code)
+                    await loadData()
+                  } catch (err: any) {
+                    setActionError(err.message || 'Failed to generate new code')
+                  } finally {
+                    setActionLoading(false)
+                  }
+                }}
+              >
+                Forgot code? Generate New
+              </button>
+            </div>
             <input
               type="text"
               className="input uppercase font-mono"

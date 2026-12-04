@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router-dom'
 import { Menu, LogOut, User } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
 import { Button } from '@/components/common/Button'
@@ -8,9 +9,11 @@ interface TopbarProps {
 
 export function Topbar({ onMenuClick }: TopbarProps) {
   const { profile, signOut } = useAuth()
+  const navigate = useNavigate()
 
   const handleSignOut = async () => {
     await signOut()
+    navigate('/login', { replace: true })
   }
 
   return (

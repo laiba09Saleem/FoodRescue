@@ -577,11 +577,20 @@ export function NgoDashboard() {
                               <p className="text-xs text-gray-400 mt-1">Deadline: {formatDateTime(match.donations?.pickup_deadline)}</p>
                               {activeAssignment && (
                                 <div className="flex flex-wrap items-center gap-2 mt-2">
-                                  <span className="text-xs text-gray-500">
-                                    {activeAssignment.volunteer_id ? 'Volunteer Assigned:' : 'Awaiting Volunteer:'}
+                                  <span className="text-xs text-gray-600 font-medium">
+                                    {activeAssignment.volunteer_name
+                                      ? `Volunteer: ${activeAssignment.volunteer_name}`
+                                      : activeAssignment.volunteer_id
+                                      ? 'Volunteer Assigned'
+                                      : 'Awaiting Volunteer'}
                                   </span>
                                   <StatusBadge status={activeAssignment.pickup_status} />
                                   <StatusBadge status={activeAssignment.delivery_status} />
+                                  {activeAssignment.handover_code && activeAssignment.delivery_status !== 'delivered' && (
+                                    <span className="text-xs font-mono bg-mint/40 text-forest px-2 py-0.5 rounded">
+                                      Code: <strong>{activeAssignment.handover_code}</strong>
+                                    </span>
+                                  )}
                                 </div>
                               )}
                             </div>

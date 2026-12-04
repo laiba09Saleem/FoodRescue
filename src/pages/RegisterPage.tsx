@@ -154,8 +154,8 @@ export function RegisterPage() {
       {/* Top Navbar */}
       <header className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex items-center justify-between">
         <Link to="/" className="flex items-center gap-2.5">
-          <img src="/logo.svg" alt="FoodRescue" className="h-9 w-9" />
-          <span className="text-xl font-heading font-bold text-white">FoodRescue</span>
+          <img src="/logo.svg" alt="RePlate" className="h-9 w-9" />
+          <span className="text-xl font-heading font-bold text-white">RePlate</span>
         </Link>
         <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-mint/90">
           <Link to="/" className="hover:text-white transition">Home</Link>
@@ -183,7 +183,7 @@ export function RegisterPage() {
               <circle cx="136" cy="34" r="13" fill="#E9A23B" className="animate-pulse" />
               <path d="M136 40s-5.5-3.5-5.5-6.8a3 3 0 0 1 5.5-1.6 3 3 0 0 1 5.5 1.6c0 3.3-5.5 6.8-5.5 6.8z" fill="#FFFFFF" />
             </svg>
-            <h2 className="text-2xl font-heading font-bold mb-2">Join FoodRescue</h2>
+            <h2 className="text-2xl font-heading font-bold mb-2">Join RePlate</h2>
             <p className="text-sm text-mint/85 max-w-xs leading-relaxed">
               {step === 'account'
                 ? 'Create your account as a Donor, NGO, or Volunteer to start rescuing food.'
