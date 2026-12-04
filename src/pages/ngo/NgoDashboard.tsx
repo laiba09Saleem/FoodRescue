@@ -8,6 +8,8 @@ import { Button } from '@/components/common/Button'
 import { LoadingState } from '@/components/common/LoadingState'
 import { EmptyState } from '@/components/common/EmptyState'
 import { Modal } from '@/components/common/Modal'
+import { RescueFlow2D } from '@/components/common/RescueFlow2D'
+import { DashboardBanner2D } from '@/components/common/DashboardBanner2D'
 import { Home, Heart, Package, TrendingUp, Clock, AlertCircle, XCircle, CheckCircle } from 'lucide-react'
 import {
   getNgoProfile,
@@ -24,6 +26,7 @@ import {
 import { getAvailableDonations, getDonationAllocationSummary } from '@/services/donation.service'
 import { Donation, NgoDemand } from '@/types/database.types'
 import { formatDateTime } from '@/lib/utils'
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts'
 
 const NAV_ITEMS = [
   { label: 'Overview', href: '/ngo/dashboard', icon: Home },
@@ -115,7 +118,14 @@ export function NgoDashboard() {
   }
 
   const handleCreateDemand = async () => {
-    if (!ngoProfile) return
+    if (!ngoProfile) {
+      setActionError('NGO profile not found. Please complete your organization profile first.')
+      return
+    }
+    if (demandForm.requested_quantity <= 0) {
+      setActionError('Requested quantity must be greater than 0.')
+      return
+    }
     setActionLoading(true)
     setActionError(null)
     try {
@@ -214,29 +224,34 @@ export function NgoDashboard() {
   return (
     <AppLayout navItems={NAV_ITEMS} roleName="NGO Organization">
       <div className="max-w-7xl mx-auto space-y-6">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <h1 className="text-3xl font-heading font-bold text-darktext">
-                {ngoProfile?.organization_name || 'NGO Dashboard'}
-              </h1>
-              {ngoProfile?.is_demo && (
-                <span className="text-xs bg-amber/20 text-amber font-medium px-2 py-0.5 rounded-full">DEMO</span>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
+        {/* 2D Animated Banner */}
+        <DashboardBanner2D
+          role="ngo"
+          title={ngoProfile?.organization_name || 'NGO Dashboard'}
+          subtitle={
+            ngoProfile?.verification_status === 'pending'
+              ? 'Pending Admin verification — you can still publish demands & browse food.'
+              : 'Publish food demands, accept offers, and track incoming deliveries.'
+          }
+          badge={
+            <>
               <StatusBadge status={ngoProfile?.verification_status || 'pending'} />
-              {ngoProfile?.verification_status !== 'verified' && (
-                <span className="text-xs text-gray-500">Verification pending</span>
+              {ngoProfile?.city && (
+                <span className="text-xs bg-white/15 px-2.5 py-0.5 rounded-full">{ngoProfile.city}</span>
               )}
-            </div>
-          </div>
-          <Button variant="primary" onClick={() => setShowDemandModal(true)}>
-            <Heart className="w-4 h-4" />
-            Publish Demand
-          </Button>
-        </div>
+            </>
+          }
+          action={
+            <Button
+              variant="secondary"
+              className="bg-white text-forest hover:bg-mint"
+              onClick={() => setShowDemandModal(true)}
+            >
+              <Heart className="w-4 h-4" />
+              Publish Demand
+            </Button>
+          }
+        />
 
         {actionError && (
           <div className="p-4 bg-coral/10 border border-coral/20 rounded-lg flex items-start gap-3">
@@ -252,11 +267,64 @@ export function NgoDashboard() {
             {activeTab === 'overview' && (
               <>
                 {/* Stats */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  <StatCard title="Active Demand" value={`${activeDemandTotal} meals`} icon={Heart} iconColor="text-fresh" />
-                  <StatCard title="Available Donations" value={availableDonations.length} icon={Package} iconColor="text-amber" iconBgColor="bg-amber/10" />
-                  <StatCard title="Pending Offers" value={offeredMatches.length} icon={Clock} iconColor="text-blue-500" iconBgColor="bg-blue-50" />
-                  <StatCard title="Accepted" value={acceptedMatches.length} icon={TrendingUp} iconColor="text-green-600" iconBgColor="bg-green-50" />
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                  <StatCard title="Active Demand" value={`${activeDemandTotal}`} icon={Heart} iconColor="text-fresh" delayClass="stagger-1" />
+                  <StatCard title="Available" value={availableDonations.length} icon={Package} iconColor="text-amber" iconBgColor="bg-amber/10" delayClass="stagger-2" />
+                  <StatCard title="Offers" value={offeredMatches.length} icon={Clock} iconColor="text-blue-500" iconBgColor="bg-blue-50" delayClass="stagger-3" />
+                  <StatCard title="Accepted" value={acceptedMatches.length} icon={TrendingUp} iconColor="text-green-600" iconBgColor="bg-green-50" delayClass="stagger-4" />
+                </div>
+
+                {/* Visual Charts Row */}
+                <div className="grid lg:grid-cols-2 gap-4">
+                  <div className="card-2d animate-fade-in">
+                    <h2 className="text-base font-heading font-semibold text-darktext mb-3">Demand by Category</h2>
+                    {demands.filter((d) => d.demand_status === 'active').length === 0 ? (
+                      <div className="h-44 flex items-center justify-center text-xs text-gray-400">No active demands yet</div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height={180}>
+                        <BarChart
+                          data={demands
+                            .filter((d) => d.demand_status === 'active')
+                            .map((d) => ({
+                              name: d.food_category.replace('_', ' '),
+                              remaining: d.remaining_quantity,
+                            }))}
+                        >
+                          <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                          <YAxis tick={{ fontSize: 11 }} />
+                          <Tooltip />
+                          <Bar dataKey="remaining" fill="#2E8B68" radius={[6, 6, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    )}
+                  </div>
+
+                  <div className="card-2d animate-fade-in stagger-2">
+                    <h2 className="text-base font-heading font-semibold text-darktext mb-3">Match Activity</h2>
+                    <ResponsiveContainer width="100%" height={180}>
+                      <PieChart>
+                        <Pie
+                          data={[
+                            { name: 'Available', value: availableDonations.length || 0 },
+                            { name: 'Pending Offers', value: offeredMatches.length || 0 },
+                            { name: 'Accepted', value: acceptedMatches.length || 0 },
+                          ].filter((x) => x.value > 0)}
+                          dataKey="value"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={42}
+                          outerRadius={68}
+                          paddingAngle={4}
+                        >
+                          <Cell fill="#E9A23B" />
+                          <Cell fill="#3B82F6" />
+                          <Cell fill="#2E8B68" />
+                        </Pie>
+                        <Tooltip />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
                 </div>
 
                 {/* Pending Offers */}
@@ -492,21 +560,40 @@ export function NgoDashboard() {
                   />
                 ) : (
                   <div className="space-y-3">
-                    {activeAccepted.map((match: any) => (
-                      <div key={match.id} className="p-4 border border-gray-100 rounded-lg flex flex-col sm:flex-row justify-between items-start gap-3">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h3 className="font-semibold text-darktext">{match.donations?.food_name}</h3>
-                            <StatusBadge status={match.status} />
+                    {activeAccepted.map((match: any) => {
+                      const activeAssignment = (match.assignments || []).find((a: any) => !['cancelled', 'rejected', 'failed'].includes(a.pickup_status))
+                      return (
+                        <div key={match.id} className="p-4 border border-gray-100 rounded-lg space-y-3">
+                          <div className="flex flex-col sm:flex-row justify-between items-start gap-3">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <h3 className="font-semibold text-darktext">{match.donations?.food_name}</h3>
+                                <StatusBadge status={match.status} />
+                              </div>
+                              <p className="text-sm text-gray-600 mt-1">
+                                Allocated: <strong>{match.allocated_quantity} {match.donations?.unit}</strong>
+                              </p>
+                              <p className="text-xs text-gray-500 mt-1">Pickup: {match.donations?.pickup_address}</p>
+                              <p className="text-xs text-gray-400 mt-1">Deadline: {formatDateTime(match.donations?.pickup_deadline)}</p>
+                              {activeAssignment && (
+                                <div className="flex flex-wrap items-center gap-2 mt-2">
+                                  <span className="text-xs text-gray-500">
+                                    {activeAssignment.volunteer_id ? 'Volunteer Assigned:' : 'Awaiting Volunteer:'}
+                                  </span>
+                                  <StatusBadge status={activeAssignment.pickup_status} />
+                                  <StatusBadge status={activeAssignment.delivery_status} />
+                                </div>
+                              )}
+                            </div>
                           </div>
-                          <p className="text-sm text-gray-600 mt-1">
-                            Allocated: <strong>{match.allocated_quantity} {match.donations?.unit}</strong>
-                          </p>
-                          <p className="text-xs text-gray-500 mt-1">Pickup: {match.donations?.pickup_address}</p>
-                          <p className="text-xs text-gray-400 mt-1">Deadline: {formatDateTime(match.donations?.pickup_deadline)}</p>
+                          <RescueFlow2D
+                            donationStatus={match.donations?.status}
+                            pickupStatus={activeAssignment?.pickup_status}
+                            deliveryStatus={activeAssignment?.delivery_status}
+                          />
                         </div>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
               </div>
@@ -545,6 +632,11 @@ export function NgoDashboard() {
       {/* Create Demand Modal */}
       <Modal isOpen={showDemandModal} onClose={() => setShowDemandModal(false)} title="Publish Food Demand">
         <div className="space-y-4">
+          {actionError && (
+            <div className="p-3 bg-coral/10 border border-coral/20 rounded-lg text-xs text-coral">
+              {actionError}
+            </div>
+          )}
           <div>
             <label className="label">Food Category</label>
             <select

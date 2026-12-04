@@ -137,6 +137,10 @@ export const router = createBrowserRouter([
     element: <ProtectedRoute allowedRoles={['admin']}><AdminDashboard /></ProtectedRoute>,
   },
   {
+    path: '/admin/safety',
+    element: <ProtectedRoute allowedRoles={['admin']}><AdminDashboard /></ProtectedRoute>,
+  },
+  {
     path: '/admin/impact',
     element: <ProtectedRoute allowedRoles={['admin']}><AdminDashboard /></ProtectedRoute>,
   },

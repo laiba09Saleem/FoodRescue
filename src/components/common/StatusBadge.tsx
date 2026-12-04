@@ -6,6 +6,7 @@ type BadgeVariant =
   | 'suggested' | 'offered' | 'accepted' | 'rejected' | 'collected' | 'delivered'
   | 'pending' | 'active' | 'verified' | 'failed' | 'assigned' | 'unavailable'
   | 'pickup_in_progress' | 'picked_up' | 'delivery_in_progress'
+  | 'approved' | 'flagged'
 
 const variantStyles: Record<BadgeVariant, string> = {
   draft: 'bg-gray-100 text-gray-700',
@@ -31,6 +32,8 @@ const variantStyles: Record<BadgeVariant, string> = {
   pickup_in_progress: 'bg-amber-100 text-amber-800',
   picked_up: 'bg-teal-100 text-teal-800',
   delivery_in_progress: 'bg-purple-100 text-purple-800',
+  approved: 'bg-green-100 text-green-800',
+  flagged: 'bg-coral/10 text-coral',
 }
 
 const labels: Partial<Record<BadgeVariant, string>> = {

@@ -88,7 +88,8 @@ export async function getNgoAcceptedMatches(ngoId: string) {
     .select(`
       *,
       donations(food_name, food_category, quantity, unit, pickup_deadline, pickup_address, status),
-      ngo_demands(food_category, requested_quantity)
+      ngo_demands(food_category, requested_quantity),
+      assignments(id, volunteer_id, pickup_status, delivery_status, pickup_at, delivered_at)
     `)
     .eq('ngo_id', ngoId)
     .in('status', ['accepted', 'collected', 'delivered'])

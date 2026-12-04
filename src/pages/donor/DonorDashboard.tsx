@@ -7,10 +7,12 @@ import { StatusBadge } from '@/components/common/StatusBadge'
 import { Button } from '@/components/common/Button'
 import { LoadingState } from '@/components/common/LoadingState'
 import { EmptyState } from '@/components/common/EmptyState'
+import { DashboardBanner2D } from '@/components/common/DashboardBanner2D'
 import { Home, Plus, Package, TrendingUp, Clock, CheckCircle } from 'lucide-react'
 import { getDonorProfile, getDonorDonations } from '@/services/donation.service'
 import { Donation } from '@/types/database.types'
 import { formatDateTime } from '@/lib/utils'
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts'
 
 const NAV_ITEMS = [
   { label: 'Overview', href: '/donor/dashboard', icon: Home },
@@ -57,22 +59,41 @@ export function DonorDashboard() {
     totalMeals: donations.reduce((sum, d) => sum + d.quantity, 0),
   }
 
-  const recentDonations = donations.slice(0, 5)
+  const recentDonations = donations.slice(0, 6)
+  const COLORS = ['#2E8B68', '#E9A23B', '#143C36', '#D96B61']
+
+  const categoryChart = Object.entries(
+    donations.reduce((acc: Record<string, number>, d) => {
+      acc[d.food_category] = (acc[d.food_category] || 0) + d.quantity
+      return acc
+    }, {})
+  ).map(([name, value]) => ({ name: name.replace('_', ' '), value }))
+
+  const statusChart = [
+    { name: 'Active', value: stats.activeDonations },
+    { name: 'Completed', value: stats.completedDonations },
+    { name: 'Other', value: Math.max(0, stats.totalDonations - stats.activeDonations - stats.completedDonations) },
+  ].filter((x) => x.value > 0)
 
   return (
     <AppLayout navItems={NAV_ITEMS} roleName="Food Donor">
       <div className="max-w-7xl mx-auto space-y-6">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-          <div>
-            <h1 className="text-3xl font-heading font-bold text-darktext">Welcome Back!</h1>
-            <p className="text-gray-600 mt-1">Manage your food donations and track their impact</p>
-          </div>
-          <Button variant="primary" className="w-full sm:w-auto" onClick={() => navigate('/donor/create')}>
-            <Plus className="w-5 h-5" />
-            New Donation
-          </Button>
-        </div>
+        {/* 2D Animated Banner */}
+        <DashboardBanner2D
+          role="donor"
+          title={`Welcome back${profile?.full_name ? `, ${profile.full_name.split(' ')[0]}` : ''}!`}
+          subtitle="Turn surplus meals into verified community impact."
+          action={
+            <Button
+              variant="secondary"
+              className="bg-white text-forest hover:bg-mint"
+              onClick={() => navigate('/donor/create')}
+            >
+              <Plus className="w-5 h-5" />
+              New Donation
+            </Button>
+          }
+        />
 
         {loading ? (
           <LoadingState message="Loading your dashboard..." />
@@ -90,6 +111,7 @@ export function DonorDashboard() {
                 icon={Package}
                 iconBgColor="bg-fresh/10"
                 iconColor="text-fresh"
+                delayClass="stagger-1"
               />
               <StatCard
                 title="Active Donations"
@@ -97,6 +119,7 @@ export function DonorDashboard() {
                 icon={Clock}
                 iconBgColor="bg-amber/10"
                 iconColor="text-amber"
+                delayClass="stagger-2"
               />
               <StatCard
                 title="Completed"
@@ -104,6 +127,7 @@ export function DonorDashboard() {
                 icon={CheckCircle}
                 iconBgColor="bg-green-100"
                 iconColor="text-green-600"
+                delayClass="stagger-3"
               />
               <StatCard
                 title="Total Meals"
@@ -111,14 +135,50 @@ export function DonorDashboard() {
                 icon={TrendingUp}
                 iconBgColor="bg-forest/10"
                 iconColor="text-forest"
+                delayClass="stagger-4"
               />
             </div>
 
-            {/* Recent Donations */}
-            <div className="card">
-              <div className="flex justify-between items-center mb-6">
-                <h2 className="text-xl font-heading font-semibold text-darktext">Recent Donations</h2>
-                <a href="/donor/donations" className="text-fresh hover:text-fresh-dark text-sm font-medium"
+            {/* Visual Charts Row */}
+            {donations.length > 0 && (
+              <div className="grid lg:grid-cols-2 gap-4">
+                <div className="card-2d animate-fade-in">
+                  <h2 className="text-base font-heading font-semibold text-darktext mb-3">Meals by Category</h2>
+                  <ResponsiveContainer width="100%" height={190}>
+                    <BarChart data={categoryChart}>
+                      <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                      <YAxis tick={{ fontSize: 11 }} />
+                      <Tooltip />
+                      <Bar dataKey="value" radius={[6, 6, 0, 0]}>
+                        {categoryChart.map((_, i) => (
+                          <Cell key={i} fill={COLORS[i % COLORS.length]} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="card-2d animate-fade-in stagger-2">
+                  <h2 className="text-base font-heading font-semibold text-darktext mb-3">Rescue Status Mix</h2>
+                  <ResponsiveContainer width="100%" height={190}>
+                    <PieChart>
+                      <Pie data={statusChart} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={45} outerRadius={72} paddingAngle={4}>
+                        {statusChart.map((_, i) => (
+                          <Cell key={i} fill={COLORS[i % COLORS.length]} />
+                        ))}
+                      </Pie>
+                      <Tooltip />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            )}
+
+            {/* Recent Donations — Compact 2D Mini-Cards */}
+            <div className="card-2d">
+              <div className="flex justify-between items-center mb-4">
+                <h2 className="text-lg font-heading font-semibold text-darktext">Recent Donations</h2>
+                <a href="/donor/donations" className="text-fresh hover:text-fresh-dark text-xs font-semibold"
                   onClick={e => { e.preventDefault(); navigate('/donor/donations') }}>
                   View All →
                 </a>
@@ -135,48 +195,27 @@ export function DonorDashboard() {
                   }}
                 />
               ) : (
-                <div className="space-y-3">
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {recentDonations.map((donation) => (
                     <div
                       key={donation.id}
-                      className="p-4 border border-gray-100 rounded-lg hover:border-fresh/30 transition cursor-pointer"
+                      className="p-3.5 bg-offwhite/60 border border-gray-100 rounded-xl hover:border-fresh/40 hover:-translate-y-0.5 hover:shadow-sm transition-all cursor-pointer"
                       onClick={() => navigate(`/donor/donation/${donation.id}`)}
                     >
-                      <div className="flex justify-between items-start gap-4">
-                        <div className="flex-1 min-w-0">
-                          <h3 className="font-medium text-darktext truncate">{donation.food_name}</h3>
-                          <p className="text-sm text-gray-500 mt-1">
-                            {donation.quantity} {donation.unit} • {donation.food_category}
-                          </p>
-                          <p className="text-xs text-gray-400 mt-1">
-                            Pickup by: {formatDateTime(donation.pickup_deadline)}
-                          </p>
-                        </div>
+                      <div className="flex justify-between items-start gap-2 mb-2">
+                        <h3 className="font-semibold text-sm text-darktext truncate">{donation.food_name}</h3>
                         <StatusBadge status={donation.status} />
+                      </div>
+                      <div className="flex items-center justify-between text-xs text-gray-500">
+                        <span className="bg-mint/50 text-forest px-2 py-0.5 rounded-full font-medium">
+                          {donation.quantity} {donation.unit}
+                        </span>
+                        <span>{formatDateTime(donation.pickup_deadline)}</span>
                       </div>
                     </div>
                   ))}
                 </div>
               )}
-            </div>
-
-            {/* Quick Actions */}
-            <div className="card bg-gradient-to-br from-fresh/5 to-forest/5">
-              <h2 className="text-lg font-heading font-semibold text-darktext mb-4">Quick Actions</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <button className="p-4 bg-white rounded-lg border border-gray-100 hover:border-fresh/30 transition text-left"
-                  onClick={() => navigate('/donor/create')}>
-                  <Plus className="w-5 h-5 text-fresh mb-2" />
-                  <div className="font-medium text-darktext text-sm">Create New Donation</div>
-                  <div className="text-xs text-gray-500 mt-1">List surplus food for rescue</div>
-                </button>
-                <button className="p-4 bg-white rounded-lg border border-gray-100 hover:border-fresh/30 transition text-left"
-                  onClick={() => navigate('/donor/impact')}>
-                  <TrendingUp className="w-5 h-5 text-forest mb-2" />
-                  <div className="font-medium text-darktext text-sm">View Impact Report</div>
-                  <div className="text-xs text-gray-500 mt-1">See your contribution</div>
-                </button>
-              </div>
             </div>
           </>
         )}

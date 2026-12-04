@@ -6,6 +6,7 @@ import { StatusBadge } from '@/components/common/StatusBadge'
 import { Button } from '@/components/common/Button'
 import { LoadingState } from '@/components/common/LoadingState'
 import { Modal } from '@/components/common/Modal'
+import { RescueFlow2D } from '@/components/common/RescueFlow2D'
 import { Home, Plus, Package, TrendingUp, ArrowLeft, Users, AlertTriangle, XCircle } from 'lucide-react'
 import { getDonationById, getDonationMatches, getDonationEvents, updateDonationStatus, canTransition } from '@/services/donation.service'
 import { getNgoRecommendations, createMatch } from '@/services/matching.service'
@@ -129,6 +130,9 @@ export function DonationDetail() {
           </div>
         )}
 
+        {/* 2D Live Rescue Flow */}
+        <RescueFlow2D donationStatus={donation.status} />
+
         {/* Urgency warning */}
         {isActive && hoursLeft < 6 && hoursLeft > 0 && (
           <div className="p-4 bg-amber/10 border border-amber/30 rounded-lg flex items-start gap-3">
@@ -173,20 +177,31 @@ export function DonationDetail() {
               {matches.length > 0 && (
                 <div className="mt-4 space-y-2">
                   <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">NGO Matches & Offers</p>
-                  {matches.map((m: any) => (
-                    <div key={m.id} className="flex justify-between items-center p-3 bg-mint/30 rounded-lg text-sm">
-                      <div>
-                        <span className="font-medium">{m.ngo_profiles?.organization_name}</span>
-                        {m.rejection_reason && (
-                          <p className="text-xs text-coral mt-0.5">Reason: {m.rejection_reason}</p>
-                        )}
+                  {matches.map((m: any) => {
+                    const activeAssignment = (m.assignments || []).find((a: any) => !['cancelled', 'rejected', 'failed'].includes(a.pickup_status))
+                    return (
+                      <div key={m.id} className="flex flex-col sm:flex-row justify-between sm:items-center gap-2 p-3 bg-mint/30 rounded-lg text-sm">
+                        <div>
+                          <span className="font-medium">{m.ngo_profiles?.organization_name}</span>
+                          {activeAssignment && (
+                            <p className="text-xs text-gray-600 mt-0.5">
+                              Pickup: <span className="capitalize font-medium">{activeAssignment.pickup_status.replace(/_/g, ' ')}</span>
+                              {' • '}
+                              Delivery: <span className="capitalize font-medium">{activeAssignment.delivery_status.replace(/_/g, ' ')}</span>
+                              {!activeAssignment.volunteer_id && ' (Awaiting volunteer)'}
+                            </p>
+                          )}
+                          {m.rejection_reason && (
+                            <p className="text-xs text-coral mt-0.5">Reason: {m.rejection_reason}</p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span>{m.allocated_quantity} {donation.unit}</span>
+                          <StatusBadge status={m.status} />
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span>{m.allocated_quantity} {donation.unit}</span>
-                        <StatusBadge status={m.status} />
-                      </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>
@@ -215,7 +230,6 @@ export function DonationDetail() {
                           <div className="flex-1">
                             <div className="flex items-center gap-2">
                               <span className="font-medium text-darktext">{rec.ngo.organization_name}</span>
-                              {rec.ngo.is_demo && <span className="text-xs bg-amber/20 text-amber px-1.5 py-0.5 rounded">DEMO</span>}
                             </div>
                             <div className="flex gap-3 mt-1 text-xs text-gray-500">
                               <span>Capacity: {rec.ngo.receiving_capacity || 'N/A'}</span>

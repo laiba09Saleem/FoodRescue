@@ -202,39 +202,16 @@ export async function cancelAssignment(assignmentId: string, reason: string, use
 }
 
 export async function confirmPickup(assignmentId: string, userId: string) {
-  const { error } = await supabase
-    .from('assignments')
-    .update({
-      pickup_status: 'picked_up',
-      pickup_at: new Date().toISOString(),
-      delivery_status: 'delivery_in_progress',
-    })
-    .eq('id', assignmentId)
+  const { data, error } = await supabase.rpc('confirm_pickup', {
+    p_assignment_id: assignmentId,
+    p_volunteer_user_id: userId,
+  })
 
   if (error) throw error
-
-  const { data: assignment } = await supabase
-    .from('assignments')
-    .select('donation_id, match_id')
-    .eq('id', assignmentId)
-    .single()
-
-  if (assignment) {
-    await supabase.from('rescue_events').insert({
-      donation_id: assignment.donation_id,
-      match_id: assignment.match_id,
-      assignment_id: assignmentId,
-      actor_id: userId,
-      event_type: 'pickup_confirmed',
-      description: 'Volunteer confirmed pickup from donor',
-    })
-
-    // Update match status
-    await supabase
-      .from('matches')
-      .update({ status: 'collected' })
-      .eq('id', assignment.match_id)
+  if (data && data.success === false) {
+    throw new Error(data.error || 'Failed to confirm pickup')
   }
+  return data
 }
 
 export async function verifyDelivery(

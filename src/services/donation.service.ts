@@ -162,7 +162,8 @@ export async function getDonationMatches(donationId: string) {
     .from('matches')
     .select(`
       *,
-      ngo_profiles(organization_name, city, is_demo)
+      ngo_profiles(organization_name, city, is_demo),
+      assignments(id, volunteer_id, pickup_status, delivery_status, pickup_at, delivered_at)
     `)
     .eq('donation_id', donationId)
     .order('matching_score', { ascending: false })

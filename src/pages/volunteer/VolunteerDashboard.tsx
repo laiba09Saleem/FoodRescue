@@ -8,6 +8,8 @@ import { Button } from '@/components/common/Button'
 import { LoadingState } from '@/components/common/LoadingState'
 import { EmptyState } from '@/components/common/EmptyState'
 import { Modal } from '@/components/common/Modal'
+import { RescueFlow2D } from '@/components/common/RescueFlow2D'
+import { DashboardBanner2D } from '@/components/common/DashboardBanner2D'
 import { Home, Truck, CheckCircle, Package, TrendingUp, AlertCircle, ShieldCheck } from 'lucide-react'
 import {
   getVolunteerProfile,
@@ -21,6 +23,7 @@ import {
   submitSafetyCheck,
 } from '@/services/volunteer.service'
 import { formatDateTime } from '@/lib/utils'
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts'
 
 const NAV_ITEMS = [
   { label: 'Overview', href: '/volunteer/dashboard', icon: Home },
@@ -112,6 +115,7 @@ export function VolunteerDashboard() {
     setActionError(null)
     try {
       const { code } = await acceptAssignment(assignmentId, profile.id)
+      localStorage.setItem(`foodrescue_code_${assignmentId}`, code)
       setGeneratedCode(code)
       setShowCodeModal(true)
       await loadData()
@@ -219,12 +223,26 @@ export function VolunteerDashboard() {
               Deadline: {formatDateTime(assignment.donations.pickup_deadline)}
             </p>
           )}
+          {!isAvailableTask && localStorage.getItem(`foodrescue_code_${assignment.id}`) && assignment.delivery_status !== 'delivered' && (
+            <p className="text-xs text-forest mt-1.5 font-mono bg-mint/40 inline-block px-2 py-0.5 rounded">
+              Delivery Code: <strong>{localStorage.getItem(`foodrescue_code_${assignment.id}`)}</strong>
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <StatusBadge status={assignment.pickup_status} />
           {!isAvailableTask && <StatusBadge status={assignment.delivery_status} />}
         </div>
       </div>
+
+      {/* 2D Live Rescue Flow */}
+      {!isAvailableTask && (
+        <RescueFlow2D
+          donationStatus={assignment.donations?.status}
+          pickupStatus={assignment.pickup_status}
+          deliveryStatus={assignment.delivery_status}
+        />
+      )}
 
       {/* Actions */}
       <div className="flex flex-wrap gap-2 pt-2 border-t border-gray-50">
@@ -271,20 +289,32 @@ export function VolunteerDashboard() {
   return (
     <AppLayout navItems={NAV_ITEMS} roleName="Volunteer">
       <div className="max-w-7xl mx-auto space-y-6">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-          <div>
-            <h1 className="text-3xl font-heading font-bold text-darktext">Volunteer Dashboard</h1>
-            <div className="flex items-center gap-2 mt-2">
+        <DashboardBanner2D
+          role="volunteer"
+          title="Volunteer Rescue Hub"
+          subtitle="Pick up surplus meals and deliver them safely to verified NGOs."
+          badge={
+            <>
               <StatusBadge status={volunteerProfile?.availability_status || 'available'} />
-              <span className="text-sm text-gray-600">{volunteerProfile?.transport_type || 'N/A'}</span>
-            </div>
-          </div>
-          {volunteerProfile && volunteerProfile.availability_status !== 'assigned' && (
-            <Button variant="outline" size="sm" isLoading={actionLoading} onClick={handleToggleAvailability}>
-              {volunteerProfile.availability_status === 'available' ? 'Set Unavailable' : 'Set Available'}
-            </Button>
-          )}
-        </div>
+              <span className="text-xs bg-white/15 px-2.5 py-0.5 rounded-full capitalize">
+                {(volunteerProfile?.transport_type || 'N/A').replace('_', ' ')}
+              </span>
+            </>
+          }
+          action={
+            volunteerProfile && volunteerProfile.availability_status !== 'assigned' ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="bg-white text-forest hover:bg-mint"
+                isLoading={actionLoading}
+                onClick={handleToggleAvailability}
+              >
+                {volunteerProfile.availability_status === 'available' ? 'Set Unavailable' : 'Set Available'}
+              </Button>
+            ) : undefined
+          }
+        />
 
         {actionError && (
           <div className="p-4 bg-coral/10 border border-coral/20 rounded-lg flex items-start gap-3">
@@ -300,9 +330,32 @@ export function VolunteerDashboard() {
             {activeTab === 'overview' && (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <StatCard title="Available Tasks" value={stats.availableTasks} icon={Package} iconColor="text-amber" iconBgColor="bg-amber/10" />
-                  <StatCard title="Active Assignments" value={stats.active} icon={Truck} iconColor="text-fresh" />
-                  <StatCard title="Completed" value={stats.completed} icon={CheckCircle} iconColor="text-green-600" iconBgColor="bg-green-50" />
+                  <StatCard title="Available Tasks" value={stats.availableTasks} icon={Package} iconColor="text-amber" iconBgColor="bg-amber/10" delayClass="stagger-1" />
+                  <StatCard title="Active" value={stats.active} icon={Truck} iconColor="text-fresh" delayClass="stagger-2" />
+                  <StatCard title="Completed" value={stats.completed} icon={CheckCircle} iconColor="text-green-600" iconBgColor="bg-green-50" delayClass="stagger-3" />
+                </div>
+
+                {/* Visual Task Overview Chart */}
+                <div className="card-2d animate-fade-in">
+                  <h2 className="text-base font-heading font-semibold text-darktext mb-3">Task Breakdown</h2>
+                  <ResponsiveContainer width="100%" height={160}>
+                    <BarChart
+                      data={[
+                        { name: 'Available', count: stats.availableTasks, color: '#E9A23B' },
+                        { name: 'Active', count: stats.active, color: '#2E8B68' },
+                        { name: 'Completed', count: stats.completed, color: '#143C36' },
+                      ]}
+                    >
+                      <XAxis dataKey="name" tick={{ fontSize: 12 }} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                      <Tooltip />
+                      <Bar dataKey="count" radius={[6, 6, 0, 0]}>
+                        <Cell fill="#E9A23B" />
+                        <Cell fill="#2E8B68" />
+                        <Cell fill="#143C36" />
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
                 </div>
 
                 {/* Available Tasks Preview */}

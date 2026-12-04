@@ -7,12 +7,13 @@ import { Button } from '@/components/common/Button'
 import { LoadingState } from '@/components/common/LoadingState'
 import { EmptyState } from '@/components/common/EmptyState'
 import { Modal } from '@/components/common/Modal'
-import { Home, Users, Heart, Package, Truck, TrendingUp, AlertTriangle, Shield, CheckCircle, XCircle, RefreshCw, AlertCircle } from 'lucide-react'
+import { DashboardBanner2D } from '@/components/common/DashboardBanner2D'
+import { Home, Users, Heart, Package, Truck, TrendingUp, AlertTriangle, CheckCircle, XCircle, RefreshCw, AlertCircle, ShieldCheck } from 'lucide-react'
 import { getAllDonations } from '@/services/donation.service'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/hooks/useAuth'
 import { formatDateTime } from '@/lib/utils'
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts'
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts'
 
 const NAV_ITEMS = [
   { label: 'Overview', href: '/admin/dashboard', icon: Home },
@@ -21,6 +22,7 @@ const NAV_ITEMS = [
   { label: 'Donations', href: '/admin/donations', icon: Package },
   { label: 'Assignments', href: '/admin/assignments', icon: Truck },
   { label: 'Failed Rescues', href: '/admin/failed', icon: AlertTriangle },
+  { label: 'Safety Checks', href: '/admin/safety', icon: ShieldCheck },
   { label: 'Impact', href: '/admin/impact', icon: TrendingUp },
 ]
 
@@ -33,6 +35,7 @@ export function AdminDashboard() {
   const [donations, setDonations] = useState<any[]>([])
   const [assignments, setAssignments] = useState<any[]>([])
   const [volunteers, setVolunteers] = useState<any[]>([])
+  const [safetyChecks, setSafetyChecks] = useState<any[]>([])
   const [events, setEvents] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState(false)
@@ -52,6 +55,8 @@ export function AdminDashboard() {
     ? 'assignments'
     : path.startsWith('/admin/failed')
     ? 'failed'
+    : path.startsWith('/admin/safety')
+    ? 'safety'
     : path.startsWith('/admin/impact')
     ? 'impact'
     : 'overview'
@@ -63,7 +68,7 @@ export function AdminDashboard() {
   const loadData = async () => {
     try {
       setLoading(true)
-      const [donorsRes, ngosRes, donationsData, assignmentsRes, volunteersRes, eventsRes] = await Promise.all([
+      const [donorsRes, ngosRes, donationsData, assignmentsRes, volunteersRes, safetyRes, eventsRes] = await Promise.all([
         supabase.from('donor_profiles').select('*, profiles(full_name, email, phone)').order('created_at', { ascending: false }),
         supabase.from('ngo_profiles').select('*, profiles(full_name, email, phone)').order('created_at', { ascending: false }),
         getAllDonations(),
@@ -74,17 +79,24 @@ export function AdminDashboard() {
           volunteer_profiles(id, profiles(full_name))
         `).order('assigned_at', { ascending: false }),
         supabase.from('volunteer_profiles').select('*, profiles(full_name, email)'),
+        supabase.from('safety_checks').select('*, donations(food_name), profiles:checked_by(full_name)').order('created_at', { ascending: false }),
         supabase.from('rescue_events').select('*, profiles(full_name, role)').order('created_at', { ascending: false }).limit(20),
       ])
+
+      if (donorsRes.error) throw donorsRes.error
+      if (ngosRes.error) throw ngosRes.error
+      if (assignmentsRes.error) throw assignmentsRes.error
 
       setDonors(donorsRes.data || [])
       setNgos(ngosRes.data || [])
       setDonations(donationsData || [])
       setAssignments(assignmentsRes.data || [])
       setVolunteers(volunteersRes.data || [])
+      setSafetyChecks(safetyRes.data || [])
       setEvents(eventsRes.data || [])
-    } catch (err) {
+    } catch (err: any) {
       console.error(err)
+      setActionError(err.message || 'Failed to load admin data. Make sure database migrations are applied.')
     } finally {
       setLoading(false)
     }
@@ -165,7 +177,28 @@ export function AdminDashboard() {
     }
   }
 
-  const failedAssignments = assignments.filter((a) => ['cancelled', 'failed', 'rejected'].includes(a.pickup_status))
+  const handleSafetyReview = async (checkId: string, status: 'approved' | 'flagged') => {
+    setActionLoading(true)
+    setActionError(null)
+    try {
+      const { error } = await supabase
+        .from('safety_checks')
+        .update({ review_status: status })
+        .eq('id', checkId)
+      if (error) throw error
+      await loadData()
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to update safety check')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  const failedAssignments = assignments.filter(
+    (a) =>
+      ['cancelled', 'failed', 'rejected'].includes(a.pickup_status) &&
+      !assignments.some((other) => other.reassigned_from === a.id)
+  )
   const stats = {
     totalDonors: donors.length,
     verifiedNgos: ngos.filter((n) => n.verification_status === 'verified').length,
@@ -188,13 +221,12 @@ export function AdminDashboard() {
   return (
     <AppLayout navItems={NAV_ITEMS} roleName="Administrator">
       <div className="max-w-7xl mx-auto space-y-6">
-        <div className="flex items-center gap-3">
-          <Shield className="w-8 h-8 text-coral" />
-          <div>
-            <h1 className="text-3xl font-heading font-bold text-darktext">Admin Dashboard</h1>
-            <p className="text-gray-600">System monitoring and operations management</p>
-          </div>
-        </div>
+        <DashboardBanner2D
+          role="admin"
+          title="Admin Command Center"
+          subtitle="Verify organizations, recover failed pickups, and monitor live rescue impact."
+          badge={<span className="text-xs bg-white/15 px-2.5 py-0.5 rounded-full">System Active</span>}
+        />
 
         {actionError && (
           <div className="p-4 bg-coral/10 border border-coral/20 rounded-lg flex items-start gap-3">
@@ -210,67 +242,149 @@ export function AdminDashboard() {
             {activeTab === 'overview' && (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  <StatCard title="Total Donors" value={stats.totalDonors} icon={Users} iconColor="text-fresh" />
-                  <StatCard title="Verified NGOs" value={stats.verifiedNgos} icon={Heart} iconColor="text-forest" iconBgColor="bg-forest/10" />
-                  <StatCard title="Total Donations" value={stats.totalDonations} icon={Package} iconColor="text-amber" iconBgColor="bg-amber/10" />
-                  <StatCard title="Active Rescues" value={stats.activeRescues} icon={Truck} iconColor="text-blue-500" iconBgColor="bg-blue-50" />
+                  <StatCard title="Total Donors" value={stats.totalDonors} icon={Users} iconColor="text-fresh" delayClass="stagger-1" />
+                  <StatCard title="Verified NGOs" value={stats.verifiedNgos} icon={Heart} iconColor="text-forest" iconBgColor="bg-forest/10" delayClass="stagger-2" />
+                  <StatCard title="Total Donations" value={stats.totalDonations} icon={Package} iconColor="text-amber" iconBgColor="bg-amber/10" delayClass="stagger-3" />
+                  <StatCard title="Active Rescues" value={stats.activeRescues} icon={Truck} iconColor="text-blue-500" iconBgColor="bg-blue-50" delayClass="stagger-4" />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <StatCard title="Completed" value={stats.completedRescues} icon={TrendingUp} iconColor="text-green-600" iconBgColor="bg-green-50" />
-                  <StatCard title="Failed Pickups" value={stats.failedPickups} icon={AlertTriangle} iconColor="text-coral" iconBgColor="bg-coral/10" />
-                  <StatCard title="Total Meals Rescued" value={stats.totalMealsRescued.toLocaleString()} icon={Heart} iconColor="text-fresh" />
+                  <StatCard title="Completed" value={stats.completedRescues} icon={TrendingUp} iconColor="text-green-600" iconBgColor="bg-green-50" delayClass="stagger-1" />
+                  <StatCard title="Failed Pickups" value={stats.failedPickups} icon={AlertTriangle} iconColor="text-coral" iconBgColor="bg-coral/10" delayClass="stagger-2" />
+                  <StatCard title="Total Meals Rescued" value={stats.totalMealsRescued.toLocaleString()} icon={Heart} iconColor="text-fresh" delayClass="stagger-3" />
                 </div>
 
-                <div className="card bg-gradient-to-br from-forest/5 to-fresh/5">
-                  <h2 className="text-xl font-heading font-semibold text-darktext mb-4">Quick Actions</h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {/* Visual Analytics Row directly on Admin Overview */}
+                <div className="grid lg:grid-cols-2 gap-4">
+                  <div className="card-2d animate-fade-in">
+                    <h2 className="text-base font-heading font-semibold text-darktext mb-3">Meals by Category</h2>
+                    {categoryChartData.length === 0 ? (
+                      <div className="h-44 flex items-center justify-center text-xs text-gray-400">No donation data yet</div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height={185}>
+                        <BarChart data={categoryChartData}>
+                          <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                          <YAxis tick={{ fontSize: 11 }} />
+                          <Tooltip />
+                          <Bar dataKey="value" radius={[6, 6, 0, 0]}>
+                            {categoryChartData.map((_, i) => (
+                              <Cell key={i} fill={COLORS[i % COLORS.length]} />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    )}
+                  </div>
+
+                  <div className="card-2d animate-fade-in stagger-2">
+                    <h2 className="text-base font-heading font-semibold text-darktext mb-3">Platform Rescue Status</h2>
+                    <ResponsiveContainer width="100%" height={185}>
+                      <PieChart>
+                        <Pie
+                          data={[
+                            { name: 'Active', value: stats.activeRescues },
+                            { name: 'Completed', value: stats.completedRescues },
+                            { name: 'Failed', value: stats.failedPickups },
+                          ].filter((x) => x.value > 0)}
+                          dataKey="value"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={44}
+                          outerRadius={70}
+                          paddingAngle={4}
+                        >
+                          <Cell fill="#2E8B68" />
+                          <Cell fill="#143C36" />
+                          <Cell fill="#D96B61" />
+                        </Pie>
+                        <Tooltip />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                <div className="card-2d">
+                  <h2 className="text-base font-heading font-semibold text-darktext mb-3">Quick Actions</h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <button
                       onClick={() => navigate('/admin/ngos')}
-                      className="p-4 bg-white rounded-lg border border-gray-100 hover:border-fresh/30 transition text-left"
+                      className="p-3.5 bg-offwhite/70 rounded-xl border border-gray-100 hover:border-fresh/40 hover:-translate-y-0.5 transition-all text-left flex items-center gap-3"
                     >
-                      <Heart className="w-5 h-5 text-fresh mb-2" />
-                      <div className="font-medium text-darktext text-sm">Verify NGOs</div>
-                      <div className="text-xs text-gray-500 mt-1">
-                        {ngos.filter((n) => n.verification_status === 'pending').length} pending registrations
+                      <div className="p-2.5 rounded-xl bg-fresh/10"><Heart className="w-5 h-5 text-fresh" /></div>
+                      <div>
+                        <div className="font-semibold text-darktext text-sm">Verify NGOs</div>
+                        <div className="text-xs text-gray-500">{ngos.filter((n) => n.verification_status === 'pending').length} pending</div>
                       </div>
                     </button>
                     <button
                       onClick={() => navigate('/admin/failed')}
-                      className="p-4 bg-white rounded-lg border border-gray-100 hover:border-coral/30 transition text-left"
+                      className="p-3.5 bg-offwhite/70 rounded-xl border border-gray-100 hover:border-coral/40 hover:-translate-y-0.5 transition-all text-left flex items-center gap-3"
                     >
-                      <AlertTriangle className="w-5 h-5 text-coral mb-2" />
-                      <div className="font-medium text-darktext text-sm">Failed Rescues</div>
-                      <div className="text-xs text-gray-500 mt-1">
-                        {stats.failedPickups} cancelled/failed pickups
+                      <div className="p-2.5 rounded-xl bg-coral/10"><AlertTriangle className="w-5 h-5 text-coral" /></div>
+                      <div>
+                        <div className="font-semibold text-darktext text-sm">Failed Rescues</div>
+                        <div className="text-xs text-gray-500">{stats.failedPickups} to review</div>
                       </div>
                     </button>
                     <button
-                      onClick={() => navigate('/admin/impact')}
-                      className="p-4 bg-white rounded-lg border border-gray-100 hover:border-fresh/30 transition text-left"
+                      onClick={() => navigate('/admin/safety')}
+                      className="p-3.5 bg-offwhite/70 rounded-xl border border-gray-100 hover:border-fresh/40 hover:-translate-y-0.5 transition-all text-left flex items-center gap-3"
                     >
-                      <TrendingUp className="w-5 h-5 text-forest mb-2" />
-                      <div className="font-medium text-darktext text-sm">Impact Report</div>
-                      <div className="text-xs text-gray-500 mt-1">View complete analytics</div>
+                      <div className="p-2.5 rounded-xl bg-forest/10"><ShieldCheck className="w-5 h-5 text-forest" /></div>
+                      <div>
+                        <div className="font-semibold text-darktext text-sm">Safety Checks</div>
+                        <div className="text-xs text-gray-500">{safetyChecks.filter((s) => s.review_status === 'pending').length} pending</div>
+                      </div>
                     </button>
                   </div>
                 </div>
 
-                <div className="card">
-                  <h2 className="text-xl font-heading font-semibold text-darktext mb-4">System Health</h2>
-                  <div className="space-y-2">
-                    <div className="flex justify-between items-center p-3 border border-gray-100 rounded-lg">
-                      <span className="text-sm text-gray-600">Database Connection</span>
-                      <StatusBadge status="active" />
+                {/* Pending NGO Verifications directly on Overview */}
+                {ngos.filter((n) => n.verification_status === 'pending').length > 0 && (
+                  <div className="card border-l-4 border-amber">
+                    <div className="flex justify-between items-center mb-4">
+                      <h2 className="text-xl font-heading font-semibold text-darktext">
+                        Pending NGO Verifications ({ngos.filter((n) => n.verification_status === 'pending').length})
+                      </h2>
+                      <button onClick={() => navigate('/admin/ngos')} className="text-fresh hover:text-fresh-dark text-sm font-medium">
+                        Manage All →
+                      </button>
                     </div>
-                    <div className="flex justify-between items-center p-3 border border-gray-100 rounded-lg">
-                      <span className="text-sm text-gray-600">Authentication Service</span>
-                      <StatusBadge status="active" />
+                    <div className="space-y-3">
+                      {ngos.filter((n) => n.verification_status === 'pending').map((n) => (
+                        <div key={n.id} className="p-4 border border-gray-100 rounded-lg flex flex-col sm:flex-row justify-between items-start gap-3">
+                          <div>
+                            <h3 className="font-semibold text-darktext">{n.organization_name}</h3>
+                            <p className="text-sm text-gray-600">{n.profiles?.email} • {n.city}</p>
+                            <p className="text-xs text-gray-400">Capacity: {n.receiving_capacity || 'N/A'}</p>
+                          </div>
+                          <div className="flex gap-2">
+                            <Button size="sm" variant="primary" isLoading={actionLoading} onClick={() => handleNgoVerification(n.id, 'verified')}>
+                              <CheckCircle className="w-4 h-4" /> Verify
+                            </Button>
+                            <Button size="sm" variant="danger" isLoading={actionLoading} onClick={() => handleNgoVerification(n.id, 'rejected')}>
+                              <XCircle className="w-4 h-4" /> Reject
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                    <div className="flex justify-between items-center p-3 border border-gray-100 rounded-lg">
-                      <span className="text-sm text-gray-600">Matching Engine</span>
-                      <StatusBadge status="active" />
-                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="card-2d flex items-center justify-between py-3.5 px-4">
+                    <span className="text-xs font-medium text-gray-600">Database</span>
+                    <StatusBadge status="active" />
+                  </div>
+                  <div className="card-2d flex items-center justify-between py-3.5 px-4">
+                    <span className="text-xs font-medium text-gray-600">Auth Service</span>
+                    <StatusBadge status="active" />
+                  </div>
+                  <div className="card-2d flex items-center justify-between py-3.5 px-4">
+                    <span className="text-xs font-medium text-gray-600">Matching Engine</span>
+                    <StatusBadge status="active" />
                   </div>
                 </div>
               </>
@@ -324,7 +438,6 @@ export function AdminDashboard() {
                           <div className="flex items-center gap-2">
                             <h3 className="font-semibold text-darktext">{n.organization_name}</h3>
                             <StatusBadge status={n.verification_status} />
-                            {n.is_demo && <span className="text-xs bg-amber/20 text-amber px-2 py-0.5 rounded-full">DEMO</span>}
                           </div>
                           <p className="text-sm text-gray-600 mt-1">{n.profiles?.email} • {n.city}</p>
                           <p className="text-xs text-gray-400 mt-0.5">Capacity: {n.receiving_capacity || 'N/A'}</p>
@@ -441,6 +554,56 @@ export function AdminDashboard() {
                           <RefreshCw className="w-4 h-4" />
                           Reassign
                         </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'safety' && (
+              <div className="card">
+                <h2 className="text-xl font-heading font-semibold text-darktext mb-4">Food Safety Checks ({safetyChecks.length})</h2>
+                {safetyChecks.length === 0 ? (
+                  <EmptyState icon={ShieldCheck} title="No safety checks yet" description="Safety checklists submitted by volunteers at pickup will appear here" />
+                ) : (
+                  <div className="space-y-3">
+                    {safetyChecks.map((sc) => (
+                      <div key={sc.id} className="p-4 border border-gray-100 rounded-lg flex flex-col sm:flex-row justify-between items-start gap-3">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <h3 className="font-semibold text-darktext">{sc.donations?.food_name || 'Donation'}</h3>
+                            <StatusBadge status={sc.review_status} />
+                          </div>
+                          <p className="text-xs text-gray-500">Checked by: {sc.profiles?.full_name || 'Volunteer'} • {formatDateTime(sc.created_at)}</p>
+                          <div className="flex flex-wrap gap-2 text-xs pt-1">
+                            <span className={`px-2 py-0.5 rounded ${sc.preparation_time_confirmed ? 'bg-green-50 text-green-700' : 'bg-coral/10 text-coral'}`}>
+                              Prep Time: {sc.preparation_time_confirmed ? 'OK' : 'Failed'}
+                            </span>
+                            <span className={`px-2 py-0.5 rounded ${sc.storage_confirmed ? 'bg-green-50 text-green-700' : 'bg-coral/10 text-coral'}`}>
+                              Storage: {sc.storage_confirmed ? 'OK' : 'Failed'}
+                            </span>
+                            <span className={`px-2 py-0.5 rounded ${sc.packaging_confirmed ? 'bg-green-50 text-green-700' : 'bg-coral/10 text-coral'}`}>
+                              Packaging: {sc.packaging_confirmed ? 'OK' : 'Failed'}
+                            </span>
+                            <span className={`px-2 py-0.5 rounded ${sc.contamination_check_passed ? 'bg-green-50 text-green-700' : 'bg-coral/10 text-coral'}`}>
+                              Contamination: {sc.contamination_check_passed ? 'Passed' : 'Failed'}
+                            </span>
+                          </div>
+                          {sc.notes && <p className="text-xs text-gray-600 mt-1">Notes: {sc.notes}</p>}
+                        </div>
+                        <div className="flex gap-2">
+                          {sc.review_status !== 'approved' && (
+                            <Button size="sm" variant="primary" isLoading={actionLoading} onClick={() => handleSafetyReview(sc.id, 'approved')}>
+                              <CheckCircle className="w-4 h-4" /> Approve
+                            </Button>
+                          )}
+                          {sc.review_status !== 'flagged' && (
+                            <Button size="sm" variant="danger" isLoading={actionLoading} onClick={() => handleSafetyReview(sc.id, 'flagged')}>
+                              <AlertTriangle className="w-4 h-4" /> Flag
+                            </Button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>

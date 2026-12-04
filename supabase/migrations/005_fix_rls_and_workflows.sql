@@ -187,3 +187,68 @@ EXCEPTION WHEN OTHERS THEN
   RETURN jsonb_build_object('success', false, 'error', SQLERRM);
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- 8. Transactional confirm_pickup RPC (updates assignment, match, and donation atomically)
+CREATE OR REPLACE FUNCTION confirm_pickup(
+  p_assignment_id     UUID,
+  p_volunteer_user_id UUID
+)
+RETURNS JSONB AS $$
+DECLARE
+  v_volunteer_id  UUID;
+  v_assign_vol_id UUID;
+  v_match_id      UUID;
+  v_donation_id   UUID;
+  v_pickup_status TEXT;
+BEGIN
+  SELECT id INTO v_volunteer_id
+  FROM volunteer_profiles WHERE user_id = p_volunteer_user_id;
+
+  IF v_volunteer_id IS NULL THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Volunteer profile not found');
+  END IF;
+
+  SELECT volunteer_id, match_id, donation_id, pickup_status
+  INTO v_assign_vol_id, v_match_id, v_donation_id, v_pickup_status
+  FROM assignments WHERE id = p_assignment_id FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Assignment not found');
+  END IF;
+
+  IF v_assign_vol_id != v_volunteer_id THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Unauthorized');
+  END IF;
+
+  IF v_pickup_status NOT IN ('accepted', 'pickup_in_progress') THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Cannot confirm pickup in status: ' || v_pickup_status);
+  END IF;
+
+  UPDATE assignments
+  SET pickup_status   = 'picked_up',
+      pickup_at       = NOW(),
+      delivery_status = 'delivery_in_progress'
+  WHERE id = p_assignment_id;
+
+  UPDATE matches
+  SET status = 'collected'
+  WHERE id = v_match_id;
+
+  UPDATE donations
+  SET status = 'in_rescue'
+  WHERE id = v_donation_id
+    AND status IN ('partially_allocated', 'fully_allocated');
+
+  INSERT INTO rescue_events(donation_id, match_id, assignment_id, actor_id, event_type, description)
+  VALUES(
+    v_donation_id, v_match_id, p_assignment_id, p_volunteer_user_id,
+    'pickup_confirmed', 'Volunteer confirmed pickup from donor'
+  );
+
+  RETURN jsonb_build_object('success', true, 'assignment_id', p_assignment_id);
+
+EXCEPTION WHEN OTHERS THEN
+  RETURN jsonb_build_object('success', false, 'error', SQLERRM);
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+

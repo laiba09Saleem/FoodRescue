@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { Button } from '@/components/common/Button'
-import { LoadingState } from '@/components/common/LoadingState'
 import { Home, Plus, Package, TrendingUp, AlertCircle, CheckCircle } from 'lucide-react'
 import { getDonorProfile, createDonation } from '@/services/donation.service'
 
@@ -55,24 +54,33 @@ export function CreateDonation() {
     setError('')
     setLoading(true)
     try {
+      const qty = parseInt(form.quantity, 10)
+      if (!qty || qty <= 0) {
+        throw new Error('Quantity must be greater than 0')
+      }
+      const deadlineDate = new Date(form.pickup_deadline)
+      if (isNaN(deadlineDate.getTime()) || deadlineDate.getTime() <= Date.now()) {
+        throw new Error('Pickup deadline must be in the future')
+      }
+
       const donorProfile = await getDonorProfile(profile.id)
       if (!donorProfile) throw new Error('Donor profile not found')
 
-      await createDonation(donorProfile.id, {
+      const created = await createDonation(donorProfile.id, {
         food_name: form.food_name,
         description: form.description || undefined,
         food_category: form.food_category,
-        quantity: parseInt(form.quantity),
+        quantity: qty,
         unit: form.unit,
         preparation_time: form.preparation_time ? new Date(form.preparation_time).toISOString() : undefined,
-        pickup_deadline: new Date(form.pickup_deadline).toISOString(),
+        pickup_deadline: deadlineDate.toISOString(),
         storage_conditions: form.storage_conditions || undefined,
         packaging_status: form.packaging_status || undefined,
         pickup_address: form.pickup_address,
         city: form.city,
       })
       setSuccess(true)
-      setTimeout(() => navigate('/donor/donations'), 1500)
+      setTimeout(() => navigate(`/donor/donation/${created.id}`), 1200)
     } catch (err: any) {
       setError(err.message)
     } finally {
@@ -89,8 +97,8 @@ export function CreateDonation() {
               <CheckCircle className="w-8 h-8 text-green-600" />
             </div>
             <h2 className="text-2xl font-heading font-bold text-darktext mb-2">Donation Listed!</h2>
-            <p className="text-gray-600">Your donation is now available for NGOs to accept.</p>
-            <p className="text-sm text-gray-400 mt-2">Redirecting to My Donations...</p>
+            <p className="text-gray-600">Opening NGO recommendations so you can offer this food...</p>
+            <p className="text-sm text-gray-400 mt-2">Redirecting to Donation Detail...</p>
           </div>
         </div>
       </AppLayout>

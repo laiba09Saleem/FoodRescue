@@ -21,17 +21,68 @@ h1, h2, h3, h4, h5, h6 {
   font-weight: 600;
 }
 
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes floatSlow {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-7px); }
+}
+
+@keyframes drive2D {
+  0%, 100% { transform: translateX(-4px); }
+  50% { transform: translateX(6px); }
+}
+
+@keyframes dashFlow {
+  to { stroke-dashoffset: -24; }
+}
+
+@keyframes steamRise {
+  0% { opacity: 0.2; transform: translateY(4px) scale(0.95); }
+  50% { opacity: 0.7; transform: translateY(-3px) scale(1.05); }
+  100% { opacity: 0.2; transform: translateY(4px) scale(0.95); }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.stagger-1 { animation-delay: 0.05s; }
+.stagger-2 { animation-delay: 0.12s; }
+.stagger-3 { animation-delay: 0.19s; }
+.stagger-4 { animation-delay: 0.26s; }
+
+.animate-float-slow {
+  animation: floatSlow 3.8s ease-in-out infinite;
+}
+
+.animate-drive-2d {
+  animation: drive2D 2.6s ease-in-out infinite;
+}
+
+.animate-steam {
+  animation: steamRise 2.4s ease-in-out infinite;
+}
+
+.animate-dash-flow {
+  stroke-dasharray: 6 6;
+  animation: dashFlow 1.2s linear infinite;
+}
+
 @layer components {
   .btn {
-    @apply px-4 py-2 rounded-lg font-medium transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2;
+    @apply px-4 py-2 rounded-lg font-medium transition-all duration-200 active:scale-[0.97] focus:outline-none focus:ring-2 focus:ring-offset-2;
   }
 
   .btn-primary {
-    @apply bg-fresh text-white hover:bg-fresh-dark focus:ring-fresh;
+    @apply bg-fresh text-white hover:bg-fresh-dark shadow-sm hover:shadow-md focus:ring-fresh;
   }
 
   .btn-secondary {
-    @apply bg-forest text-white hover:bg-forest-dark focus:ring-forest;
+    @apply bg-forest text-white hover:bg-forest-dark shadow-sm hover:shadow-md focus:ring-forest;
   }
 
   .btn-outline {
@@ -39,15 +90,19 @@ h1, h2, h3, h4, h5, h6 {
   }
 
   .btn-danger {
-    @apply bg-coral text-white hover:bg-red-700 focus:ring-coral;
+    @apply bg-coral text-white hover:bg-red-700 shadow-sm focus:ring-coral;
   }
 
   .card {
-    @apply bg-white rounded-xl shadow-sm border border-gray-100 p-6;
+    @apply bg-white rounded-2xl shadow-sm border border-gray-100/90 p-6 transition-all duration-300 hover:shadow-md;
+  }
+
+  .card-2d {
+    @apply bg-white rounded-2xl shadow-sm border border-gray-100 p-5 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-fresh/25;
   }
 
   .input {
-    @apply w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-fresh focus:border-transparent;
+    @apply w-full px-4 py-2 border border-gray-300 rounded-lg transition-shadow focus:outline-none focus:ring-2 focus:ring-fresh focus:border-transparent;
   }
 
   .label {

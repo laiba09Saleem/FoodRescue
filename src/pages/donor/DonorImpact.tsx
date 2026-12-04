@@ -3,7 +3,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { StatCard } from '@/components/common/StatCard'
 import { LoadingState } from '@/components/common/LoadingState'
-import { Home, Plus, Package, TrendingUp, Heart, CheckCircle, Clock, AlertTriangle } from 'lucide-react'
+import { Home, Plus, Package, TrendingUp, Heart, CheckCircle, Clock } from 'lucide-react'
 import { getDonorProfile, getDonorDonations } from '@/services/donation.service'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts'
 

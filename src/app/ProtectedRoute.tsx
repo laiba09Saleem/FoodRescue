@@ -23,6 +23,10 @@ export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) 
     return <Navigate to="/login" replace />
   }
 
+  if (profile.account_status !== 'active') {
+    return <Navigate to="/unauthorized" replace />
+  }
+
   if (allowedRoles && !allowedRoles.includes(profile.role)) {
     return <Navigate to="/unauthorized" replace />
   }
